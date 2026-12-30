@@ -384,7 +384,7 @@ export function comment(g, fen, me, last) {
 
   if (isBad(g.cat)) {
     const why = whyBad(g, fen, you, them);
-    return { title, bad: true, ...why, text: why.text + (you || why.theme === "missedMate" || why.theme === "missedWin" ? "" : " See if you can find it.") };
+    return { title, bad: true, ...why, text: why.text };
   }
   const pv = [uci, ...((g.after.lines[0] || {}).pv || [])];
   const it = idea(fen, uci, g.fromBook ? null : pv, last);
@@ -415,35 +415,6 @@ export function hints(fen, a, last) {
     { text: `Look at your ${NAME[m.piece]} on ${m.from}.`, squares: [m.from], arrows: [] },
     { text: `Play ${m.san}. ${why}`, squares: [m.from, m.to], arrows: [{ from: m.from, to: m.to }], uci: line.pv[0] },
   ];
-}
-
-/**
- * What the other side would do with a free move. `now` is the real position's
- * result and `free` the result for passTurn(fen).
- */
-export function threat(fen, now, free) {
-  const chess = new Chess(fen);
-  const them = side(other(chess.turn()));
-  if (chess.isCheck()) return { text: "You're in check, so deal with that first.", squares: [], arrows: [] };
-  const flipped = passTurn(fen);
-  const line = free && free.lines[0], cur = now && now.lines[0];
-  if (!flipped || !line) return null;
-  const [m] = playLine(flipped, line.pv, 1);
-  if (!m) return null;
-  const mark = { squares: [m.to], arrows: [{ from: m.from, to: m.to }], line: { fen: flipped, pv: line.pv } };
-  if (isMate(line) && line.mate > 0)
-    return { ...mark, text: line.mate === 1 ? `${them} is threatening checkmate with ${m.san}.` : `${them} is threatening ${m.san}, which forces checkmate.` };
-  const quick = lineGain(flipped, line.pv, m.color);
-  const gain = Math.max(quick, forcedGain(flipped, line.pv, m.color));
-  // A free move is always worth something; a threat has to win something.
-  const swing = cur ? winPct(lineToCp(line)) - winPct(-lineToCp(cur)) : 0;
-  if (gain >= 1 && swing >= 5) {
-    const it = idea(flipped, line.pv[0], line.pv, null);
-    const direct = m.captured && quick >= VALUE[m.captured];
-    return { ...mark, text: direct ? `${them} wants to take your ${NAME[m.captured]} on ${m.to}.`
-      : `${them} wants to play ${m.san}. It ${it && it.does ? it.does : `wins ${points(gain)}`}.` };
-  }
-  return { text: `${them} isn't threatening to win anything right now.`, squares: [], arrows: [] };
 }
 
 /** Average accuracy of one side, from lichess's published per-move formula. */

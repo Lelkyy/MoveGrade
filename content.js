@@ -5,7 +5,7 @@
 //      (never during a live game against a human -- that's engine assistance).
 //   2. Scrape the mainline move list (SAN) up to the currently selected move.
 //   3. Mount the overlay iframe and push it move-list updates.
-//   4. Draw the coach's badge and arrows on the site's own board.
+//   4. Draw the move-quality icons on the site's own board.
 //
 // Both sites obfuscate or frequently change their markup, so the scraper is
 // structural rather than selector-based: it finds the element that contains
@@ -27,23 +27,14 @@
 
   let frame = null;
   let visible = true;
-  let lastGrade = null;
   let lastPayload = "";
   let pos = null; // where the reader dragged the window, if they did
   let size = { width: 360, height: 200 };
 
   // ---------------------------------------------------------------- board badge
-  // The same colours as overlay.css.
-  const CAT_COLORS = {
-    brilliant: "#0b7768", great: "#2f6690", best: "#3a7431", excellent: "#54752a",
-    good: "#647250", book: "#7b5a3c", forced: "#626865", inaccuracy: "#e9b824",
-    mistake: "#e58a34", miss: "#ec8577", blunder: "#b3261e", mate: "#f3ebcf",
-  };
-  const DARK_TEXT = new Set(["inaccuracy", "mistake", "miss", "mate"]);
   const SVG = "http://www.w3.org/2000/svg";
-  const HINT = "#d9730d";
-  let marks = null, marksEl = null, marksKey = "";
-  let badge = null;
+  let icons = [];          // what the panel asked for
+  const badges = [];       // one element per icon
 
   /** The site's 8x8 board element and which colour sits at the bottom. */
   function findBoard() {
@@ -100,95 +91,49 @@
     return calc;
   }
 
-  function ensureBadge() {
-    if (badge) return badge;
-    badge = document.createElement("div");
-    badge.id = "movegrade-badge";
-    Object.assign(badge.style, {
-      position: "fixed", display: "none", zIndex: "2147483646", pointerEvents: "none",
-      borderRadius: "50%", fontWeight: "700", textAlign: "center",
-      fontFamily: "Segoe UI, Helvetica, Arial, sans-serif",
-      boxShadow: "0 0 0 2px #fff",
-    });
-    document.documentElement.appendChild(badge);
-    return badge;
-  }
-
-  function positionBadge() {
-    const b = ensureBadge();
-    if (!lastGrade || !lastGrade.cat) { b.style.display = "none"; return; }
-    const sqRect = squareRect(lastGrade.to);
-    if (!sqRect) { b.style.display = "none"; return; }
-    const size = Math.max(18, Math.min(34, sqRect.width * 0.42));
-    Object.assign(b.style, {
-      display: "",
-      width: size + "px", height: size + "px", lineHeight: size + "px",
-      fontSize: Math.round(size * 0.55) + "px",
-      // overlap the square's top-right corner
-      left: sqRect.right - size * 0.62 + "px",
-      top: sqRect.top - size * 0.38 + "px",
-      background: CAT_COLORS[lastGrade.cat] || CAT_COLORS.forced,
-      color: DARK_TEXT.has(lastGrade.cat) ? "#1c1508" : "#fff",
-      opacity: lastGrade.provisional ? "0.8" : "1",
-    });
-    const key = lastGrade.glyph + lastGrade.path;
-    if (b.dataset.mark !== key) {
-      b.dataset.mark = key;
-      b.textContent = lastGrade.glyph;
-      if (lastGrade.path) {
-        const icon = document.createElementNS(SVG, "svg"), path = document.createElementNS(SVG, "path");
-        icon.setAttribute("viewBox", "0 0 24 24");
-        Object.assign(icon.style, { width: "62%", height: "100%", display: "block", margin: "0 auto" });
-        path.setAttribute("d", lastGrade.path);
-        path.setAttribute("fill", "currentColor");
-        icon.appendChild(path);
-        b.appendChild(icon);
-      }
-    }
-    b.title = lastGrade.label;
-  }
-
-  // ---------------------------------------------------------------- arrows
-  /** Hints and threats, drawn over the site's board in units of one square. */
-  function positionMarks() {
-    const board = marks && findBoard();
-    const r = board && board.el.getBoundingClientRect();
-    if (!r || r.width < 50) { if (marksEl) marksEl.style.display = "none"; return; }
-    if (!marksEl) {
-      marksEl = document.createElementNS(SVG, "svg");
-      marksEl.id = "movegrade-marks";
-      marksEl.setAttribute("viewBox", "0 0 8 8");
-      Object.assign(marksEl.style, { position: "fixed", zIndex: "2147483645", pointerEvents: "none" });
-      document.documentElement.appendChild(marksEl);
-    }
-    Object.assign(marksEl.style, { display: "", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
-    const key = JSON.stringify([marks, board.flipped]);
-    if (key === marksKey) return;
-    marksKey = key;
-    const xy = (q) => {
-      const f = q.charCodeAt(0) - 97, k = +q[1];
-      return board.flipped ? [7 - f, k - 1] : [f, 8 - k];
-    };
-    const add = (name, attrs) => {
+  /** A move-quality icon, from the drawing data in overlay/icons.js. */
+  function drawIcon(q) {
+    const make = (name, attrs, parent) => {
       const el = document.createElementNS(SVG, name);
       for (const k in attrs) el.setAttribute(k, attrs[k]);
-      marksEl.appendChild(el);
+      if (parent) parent.appendChild(el);
+      return el;
     };
-    marksEl.replaceChildren();
-    for (const q of marks.squares) {
-      const [x, y] = xy(q);
-      add("rect", { x: x + 0.05, y: y + 0.05, width: 0.9, height: 0.9, fill: "none", stroke: HINT, "stroke-width": 0.1 });
+    const s = make("svg", { viewBox: "0 0 24 24" });
+    s.style.display = "block";
+    make("circle", { cx: 12, cy: 12, r: 12, fill: q.color }, s);
+    const k = q.scale || 1;
+    for (const [color, dy, opacity] of [["#000", 0.9, 0.25], ["#fff", 0, 1]]) {
+      const g = make("g", { transform: `translate(${12 - 12 * k} ${12 - 12 * k + dy}) scale(${k})`, opacity }, s);
+      if (q.fill) make("path", { d: q.fill, fill: color }, g);
+      if (q.line) make("path", { d: q.line, fill: "none", stroke: color, "stroke-width": q.width }, g);
     }
-    for (const a of marks.arrows) {
-      const [x1, y1] = xy(a.from), [x2, y2] = xy(a.to);
-      const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len;
-      const pt = (al, off) => `${x1 + 0.5 + ux * al - uy * off} ${y1 + 0.5 + uy * al + ux * off}`;
-      add("path", { fill: HINT, opacity: 0.85,
-        d: `M${pt(0.25, 0.08)}L${pt(len - 0.42, 0.08)}L${pt(len - 0.42, 0.23)}L${pt(len - 0.05, 0)}L${pt(len - 0.42, -0.23)}L${pt(len - 0.42, -0.08)}L${pt(0.25, -0.08)}z` });
-    }
+    return s;
   }
 
-  const redraw = () => { positionBadge(); positionMarks(); };
+  function redraw() {
+    while (badges.length < icons.length) {
+      const b = document.createElement("div");
+      b.className = "movegrade-badge";
+      Object.assign(b.style, { position: "fixed", zIndex: "2147483646", pointerEvents: "none", borderRadius: "50%", boxShadow: "0 1px 4px rgba(0,0,0,0.4)" });
+      document.documentElement.appendChild(b);
+      badges.push(b);
+    }
+    badges.forEach((b, n) => {
+      const q = icons[n], r = q && squareRect(q.to);
+      if (!r) { b.style.display = "none"; return; }
+      const size = Math.max(20, Math.min(44, r.width * 0.46));
+      Object.assign(b.style, {
+        display: "", width: size + "px", height: size + "px",
+        // over the square's top-right corner, but never off the screen
+        left: Math.min(r.right - size * 0.6, innerWidth - size) + "px",
+        top: Math.max(0, r.top - size * 0.4) + "px",
+        opacity: q.provisional ? "0.75" : "1",
+      });
+      const key = q.label;
+      if (b.dataset.mark !== key) { b.dataset.mark = key; b.title = q.label; b.replaceChildren(drawIcon(q)); }
+    });
+  }
   window.addEventListener("resize", () => { redraw(); placeFrame(); lastSite = ""; sendSite(); });
   window.addEventListener("scroll", redraw, true);
   setInterval(redraw, 500);
@@ -217,7 +162,7 @@
         !!round.querySelector(".rcontrols .ricons");
       const vsEngine = [...round.querySelectorAll(".ruser")].some(isComputer);
       if (playing && !finished && !vsEngine) return PLAYING;
-      return { mode: finished ? "analysis" : "round", allowed: true, reason: "", root: round };
+      return { mode: finished ? "analysis" : "round", mine: playing && !finished, allowed: true, reason: "", root: round };
     }
     if (analyse) return { mode: "analysis", allowed: true, reason: "", root: analyse.closest("main") || analyse.parentElement || analyse };
     return NOTHING;
@@ -247,7 +192,7 @@
       );
       return playing ? PLAYING : { mode: "round", allowed: false, reason: "Paused until this game ends" };
     }
-    return { mode: vsComputer && !finished ? "round" : "analysis", allowed: true, reason: "", root };
+    return { mode: vsComputer && !finished ? "round" : "analysis", mine: vsComputer && !finished, allowed: true, reason: "", root };
   }
 
   // A game in one tab locks the coach in all of them, so an analysis board in a
@@ -421,7 +366,7 @@
     const ctx = detectContext();
     if (ctx.mode === "none") {
       if (frame) frame.style.display = "none";
-      lastGrade = marks = null;
+      icons = [];
       redraw();
       return;
     }
@@ -432,7 +377,7 @@
     try { if (ctx.allowed) moves = scrapeMoves(ctx); } catch (e) { console.warn("[MoveGrade] scrape failed", e); }
     const board = findBoard();
     const flipped = !!(board && board.flipped);
-    const payload = JSON.stringify({ mode: ctx.mode, allowed: ctx.allowed, reason: ctx.reason, ...moves, flipped });
+    const payload = JSON.stringify({ mode: ctx.mode, mine: !!ctx.mine, allowed: ctx.allowed, reason: ctx.reason, ...moves, flipped });
     if (payload === lastPayload) return;
     lastPayload = payload;
     post({ type: "movegrade:moves", ...JSON.parse(payload) });
@@ -442,7 +387,7 @@
   let timer = null;
   const observer = new MutationObserver((muts) => {
     // ignore mutations we cause ourselves (the iframe)
-    const ours = (n) => n === frame || n === badge || n === marksEl || (marksEl && marksEl.contains(n)) || (badge && badge.contains(n));
+    const ours = (n) => n === frame || badges.some((b) => b.contains(n));
     if (muts.every((m) => ours(m.target) || (m.target === document.documentElement && [...m.addedNodes].every(ours)))) return;
     clearTimeout(timer);
     timer = setTimeout(update, 150);
@@ -473,11 +418,8 @@
       visible = false;
       frame.style.display = "none";
     } else if (d.type === "movegrade:grade") {
-      lastGrade = d.cat ? d : null;
-      positionBadge();
-    } else if (d.type === "movegrade:marks") {
-      marks = d.squares.length || d.arrows.length ? { squares: d.squares, arrows: d.arrows } : null;
-      positionMarks();
+      icons = Array.isArray(d.icons) ? d.icons.slice(0, 2) : [];
+      redraw();
     }
   });
 

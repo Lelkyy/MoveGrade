@@ -1,20 +1,21 @@
 # MoveGrade
 
-A chess coach for lichess.org and chess.com, as a Chrome extension. After each
-move it says what the move did and why, in plain words. When you slip, it lets
-you try again before it shows you the answer. Stockfish 16 runs on your own
-computer; nothing is sent anywhere.
+A chess coach for lichess.org and chess.com, as a Chrome extension. After you
+play a move it shows how good it was, with a quality icon on the board, and
+says why in plain words. It never tells you what to play in advance. Stockfish
+16 runs on your own computer; nothing is sent anywhere.
 
 ## What it does
 
-- **Explains every move.** "Black can take your queen on e5. Nothing protects it there."
+- **Rates every move** on the board: Brilliant, Great, Best, Excellent, Good,
+  Book, Inaccuracy, Miss, Mistake or Blunder.
+- **Says why.** "Black can take your queen on e5. Nothing protects it there."
+  Against a computer, the feedback stays on your move after the reply.
 - **Try again.** Go back to the position before your mistake and look for a
-  better move on a small board. The answer stays hidden until you ask.
-- **Hints in three steps:** the idea, then the piece, then the move with an arrow on the site's board.
-- **What's the threat?** Shows what the other side would do with a free move.
+  better move on a small board. Hints are there if you're stuck.
 - **See why** and **Better move** play the engine's line one move at a time, with a comment on each.
 - **Review game** lists the moves that cost you most and names one habit to work on.
-- Names the opening from a book of 3,328 lines, and grades each move from Brilliant to Blunder.
+- Names the opening from a book of 3,328 lines.
 
 It works on analysis boards and studies, finished games, games against the
 computer, and lichess games or chess.com events you're only watching.
@@ -131,12 +132,12 @@ manifest.json          MV3 manifest (CSP allows wasm)
 background.js          toolbar-button toggle; creates the offscreen engine document
 offscreen/             engine host page: owns the Stockfish worker, serves panels over a runtime port
 overlay/remote-engine.js  panel-side proxy to the offscreen engine
-content.js             reads the page's moves, mounts the window, draws arrows, holds the fair-play locks
+content.js             reads the page's moves, mounts the window, draws the icons, holds the fair-play locks
 overlay/overlay.html   the coach's window (runs as an extension page inside an iframe)
 overlay/overlay.js     game state, engine scheduling, rendering
-overlay/coach.js       the coach's words: reasons, hints, threats, review
+overlay/coach.js       the coach's words: reasons, hints, review
 overlay/board.js       the small board (click, drag or keyboard)
-overlay/icons.js       drawn marks
+overlay/icons.js       move-quality icons and button marks
 overlay/engine.js      UCI wrapper around the Stockfish worker
 overlay/classify.js    win%-based classification + the book rule
 overlay/book.js        generated opening book (position key -> ECO name)

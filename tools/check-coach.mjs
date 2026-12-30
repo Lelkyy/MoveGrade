@@ -4,7 +4,7 @@
 
 import { Chess } from "../lib/chess.js";
 import { classify } from "../overlay/classify.js";
-import { comment, hints, threat, tactics, exchange, loose, lineGain, passTurn, review, speakable, idea } from "../overlay/coach.js";
+import { comment, hints, tactics, exchange, loose, lineGain, passTurn, review, speakable, idea } from "../overlay/coach.js";
 
 let failed = 0;
 const ok = (name, cond, got) => { console.log(`  ${cond ? "ok  " : "FAIL"}  ${name}${cond ? "" : "\n        got: " + JSON.stringify(got)}`); if (!cond) failed++; };
@@ -33,7 +33,7 @@ ok("an even trade is not called a loss", !/ahead|take your/.test(c.text), c);
 c = say(["e4", "e5", "Nf3", "Qg5"], res(-30, ["b8c6", "f1b5"]), res(600, ["f3g5", "h7h6", "g5f3"]));
 ok("queen hung to a knight", c.theme === "hung" && /queen on g5/.test(c.text), c);
 c = say(["e4", "e5", "Nf3", "Nc6", "Bb5", "Nd4", "Bc4", "Nxf3+", "Qxf3", "h6"], res(-50, ["d8f6", "f3f6"]), res(0, ["f3f7"], 1), "w");
-ok("the opponent's blunder invites you to find it", /find it/.test(c.text) && /Black's h6/.test(c.title), c);
+ok("the opponent's move is named as theirs", /Black's h6/.test(c.title), c);
 
 const ROYAL = "r3k3/5ppp/8/1N6/8/8/5PPP/4K2R b K - 0 1";
 c = say(["h6"], res(0, ["e8d7", "b5c3"]), res(500, ["b5c7", "e8d7", "c7a8", "d7d6"]), "b", ROYAL);
@@ -74,14 +74,6 @@ q = idea("4k3/5p2/4p3/5P2/8/8/8/4K3 w - - 0 1", "f5e6", ["f5e6", "f7e6", "e1e2"]
 ok("a pawn trade is a trade", q.key === "trade", q);
 q = idea(after(["e4", "e5", "Qh5", "Nc6", "Qxf7+"]), "e8f7", ["e8f7", "f1c4", "f7e8"]);
 ok("taking a queen for free wins it", q.key === "win" && /queen on f7/.test(q.does), q);
-console.log("threats:");
-const sch = after(["e4", "e5", "Bc4", "Nc6", "Qh5"]);
-let th = threat(sch, res(0, ["g7g6"]), res(0, ["h5f7"], 1));
-ok("scholar's mate threat", /checkmate with Qxf7#/.test(th.text), th);
-th = threat(after(["e4", "e5", "Nf3"]), res(-30, ["b8c6"]), res(150, ["f3e5", "d7d6", "e5f3"]));
-ok("threat to a pawn", /take your pawn on e5/.test(th.text), th);
-th = threat(after(["e4"]), res(-30, ["e7e5"]), res(60, ["d2d4", "d7d5"]));
-ok("no invented threat", /isn't threatening/.test(th.text), th);
 ok("no free move while in check", passTurn(after(["e4", "e5", "Qh5", "Nc6", "Qxf7+"])) === null);
 
 console.log("words:");

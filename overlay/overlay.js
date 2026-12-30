@@ -1,13 +1,14 @@
-// The coach's window: grades the game the site is showing, says what each move
-// did in plain words, and offers hints, a second try and the engine's line.
+// The coach's window: grades the game the site is showing, once a move is
+// played says how good it was and why. It never advises on a move in advance;
+// hints exist only inside "Try again", on a move already made.
 
 import { Chess } from "../lib/chess.js";
 import { Engine } from "./engine.js";
 import { RemoteEngine } from "./remote-engine.js";
 import { classify, CATEGORIES, fmtEval, lineToCp, winPct } from "./classify.js";
 import { lookupOpening } from "./book.js";
-import { comment, hints, threat, passTurn, playLine, idea, review, accuracy, standing, speakable, isBad } from "./coach.js";
-import { PATHS, MARK, svg, drawMark } from "./icons.js";
+import { comment, hints, playLine, idea, review, accuracy, standing, speakable, isBad } from "./coach.js";
+import { PATHS, QUALITY, svg, drawMark } from "./icons.js";
 import { Board } from "./board.js";
 
 const $ = (id) => document.getElementById(id);
@@ -139,7 +140,8 @@ let grades = [];          // grades[i] = classification of sans[i] (or undefined
 let here = -1;            // the ply the site's board is showing
 let selected = -1;        // a ply picked in this window (-1 = follow the site)
 let mode = { name: "comment" };
-let context = "none", paused = "", unreadable = false, flipped = false, heard = false;
+let mine = false; // the reader is playing this game against a computer
+let paused = "", unreadable = false, flipped = false, heard = false;
 let generation = 0;
 let asking = 0;
 let progress = "";
@@ -147,7 +149,10 @@ const evalCache = new Map(); // fen -> analysis result
 
 const QUICK_MS = 150;
 const BACKFILL_MS = 400;
-const cur = () => (selected >= 0 ? selected : here);
+// Against a computer the reply lands a second later. The feedback is about your
+// move, so it stays on that one until you make another.
+const follow = () => (mine && here > 0 && mover(here) !== me() ? here - 1 : here);
+const cur = () => (selected >= 0 ? selected : follow());
 const me = () => (settings.side === "auto" ? (flipped ? "b" : "w") : settings.side);
 const mover = (i) => (i % 2 ? "b" : "w");
 const label = (i) => `${Math.floor(i / 2) + 1}${i % 2 ? "…" : "."} ${sans[i]}`;
@@ -209,7 +214,7 @@ function bookGrade(i) {
 async function gradePly(i, gen, ms, live) {
   const have = grades[i];
   if (have && !have.provisional && have.ms >= ms) return;
-  const put = (g) => { grades[i] = g; if (i === here) postGrade(); render(); };
+  const put = (g) => { grades[i] = g; if (i === here || i === follow()) postGrade(); render(); };
   if (live && !have) {
     const b = bookGrade(i);
     if (b) put(b);
@@ -233,6 +238,9 @@ async function run() {
   progress = "";
   if (paused || unreadable || !sans.length) return render();
   if (cur() >= 0) await gradePly(cur(), gen, settings.thinkMs, true);
+  if (gen !== generation) return;
+  // The reply too: its position is the "before" of your next move.
+  if (here >= 0 && here !== cur()) await gradePly(here, gen, settings.thinkMs, true);
   if (gen !== generation || !settings.backfill) return;
   const todo = [];
   for (let i = here; i >= 0; i--) todo.push(i);
@@ -270,18 +278,11 @@ function setMode(m) {
 }
 const back = () => setMode({ name: "comment" });
 
-function startHint(fen, from) {
-  const last = from === "try" ? lastMove(mode.i) : lastMove(cur() + 1);
+function startHint(fen) {
+  const last = lastMove(mode.i);
   const prev = mode;
   mode = { name: "hint", fen, steps: null, step: 0, prev };
   ask([fen], (a) => { mode.steps = hints(fen, a, last); });
-}
-
-function startThreat(fen) {
-  mode = { name: "threat", fen, found: null, done: false };
-  const free = passTurn(fen);
-  if (!free) return setMode({ ...mode, found: threat(fen), done: true });
-  ask([fen, free], (now, other) => { mode.found = threat(fen, now, other); mode.done = true; });
 }
 
 /** Let the reader look for a move in `fen`, which is position number `i`. */
@@ -310,7 +311,7 @@ function startLine(title, fen, pv, prev) {
 }
 
 function goTo(i) {
-  selected = i === here ? -1 : i;
+  selected = i === follow() ? -1 : i;
   mode = { name: "comment" };
   render();
   if (!grades[cur()] || grades[cur()].provisional) run();
@@ -329,19 +330,12 @@ function view() {
   if (paused) return say(paused, "I don't help during games against people. When this one ends, we can go through it together.");
   if (unreadable) return say("I can't follow this game", "It may have started from a custom position. I can only coach games from the normal starting position.");
   if (!heard || !sans.length || i < 0) return say(engine.ready ? "Ready when you are" : "Starting the engine",
-    "Make a move against the computer or step through a game, and I'll explain what each move does.");
+    "Play a move against the computer, or step through a finished game. I'll tell you how good each move was, and why.");
 
   if (mode.name === "review") return reviewView();
   if (mode.name === "line") return lineView();
   if (mode.name === "try") return tryView(base);
-  if (mode.name === "hint") return hintView(base);
-  if (mode.name === "threat") {
-    const t = mode.found;
-    return say("What are they threatening?", mode.done ? (t ? t.text : "I can't see a threat here.") : "Let me look.", {
-      board: { ...base, squares: t?.squares, arrows: t?.arrows }, marks: t,
-      actions: [{ text: "Hint", run: () => startHint(mode.fen) }, { text: "Back", run: back }],
-    });
-  }
+  if (mode.name === "hint") return hintView();
   return commentView(i, base);
 }
 
@@ -353,34 +347,28 @@ function commentView(i, base) {
   if (!g || (g.provisional && !g.fromBook)) return say(`Looking at ${sans[i]}`, "", { board: base, meta: true, quiet: true });
   const c = comment(g, fens[i], me(), lastMove(i));
   const actions = [];
-  const canAsk = !over && (context === "analysis" || !myMove);
   const better = () => startLine("The better move", fens[i], g.before.lines[0].pv, mode);
   if (c.bad && myMove) {
     actions.push({ text: "Try again", primary: true, run: () => startTry(i, `You played ${sans[i]}. What's better?`) });
     if (c.line) actions.push({ text: "See why", run: () => startLine(`What happens after ${sans[i]}`, c.line.fen, c.line.pv, mode) });
     actions.push({ text: "Better move", run: better });
-  } else if (c.bad && !over) {
-    actions.push({ text: "Find the best reply", primary: true, run: () => startTry(i + 1, `${sans[i]} was a slip. How do you punish it?`) });
-    actions.push({ text: "Hint", run: () => startHint(fen) });
-  } else if (canAsk) {
-    actions.push({ text: "Hint", primary: true, run: () => startHint(fen) });
-    actions.push({ text: "What's the threat?", run: () => startThreat(fen) });
-    if (g.cat === "good" && myMove) actions.push({ text: "Better move", run: better });
+  } else if (g.cat === "good" && myMove && !g.isEngineBest) {
+    actions.push({ text: "Better move", run: better });
   }
   if (over) actions.push({ text: "Review game", primary: !actions.length, run: startReview });
   return say(c.title, c.text, { mark: g.cat, board: { ...base, cat: g.cat }, actions, meta: true });
 }
 
-function hintView(base) {
+function hintView() {
   const { steps, step, prev, fen } = mode;
-  const open = prev.name === "try", from = open ? { fen, last: null } : base;
+  const open = true, from = { fen, last: null };
   const leave = { text: "Back", run: () => setMode(prev) };
   if (!steps) return say("Hint", "Let me think.", { open, board: from, actions: [leave] });
   if (!steps.length) return say("Hint", "There's nothing to find here.", { board: from, actions: [leave] });
   const s = steps[step], left = steps.length - 1 - step;
   const actions = left ? [{ text: left > 1 ? "Another hint" : "Show the move", primary: true, run: () => setMode({ ...mode, step: step + 1 }) }] : [];
   return say(`Hint ${step + 1} of ${steps.length}`, s.text, {
-    board: { ...from, squares: s.squares, arrows: s.arrows }, open, marks: from === base ? s : null, actions: [...actions, leave],
+    board: { ...from, squares: s.squares, arrows: s.arrows }, open, actions: [...actions, leave],
   });
 }
 
@@ -388,7 +376,7 @@ function tryView() {
   const { fen, lead, tried: t, i } = mode, m = mode;
   const color = fen.split(" ")[1];
   const tools = [
-    { text: "Hint", run: () => startHint(fen, "try") },
+    { text: "Hint", run: () => startHint(fen) },
     { text: "Show me", run: () => ask([fen], (a) => startLine("The best move", fen, a.lines[0].pv, { name: "comment" })) },
     { text: "Stop", run: back },
   ];
@@ -464,6 +452,10 @@ function render() {
   $("mark").hidden = !v.mark;
   if (v.mark && $("mark").dataset.cat !== v.mark) { drawMark($("mark"), v.mark); $("mark").dataset.cat = v.mark; }
   setText($("name"), settings.folded && live ? v.title : "MoveGrade");
+  const inBar = settings.folded && live && v.mark;
+  $("logo").hidden = !!inBar;
+  $("barMark").hidden = !inBar;
+  if (inBar) drawMark($("barMark"), v.mark);
   spoken = `${v.title}. ${v.text}`;
   $("speak").hidden = !v.text || !("speechSynthesis" in window);
 
@@ -500,9 +492,6 @@ function render() {
     if (cp !== null) $("evalfill").style.transform = `scaleY(${(winPct(cp) / 100).toFixed(3)})`;
     $("evalbar").style.transform = flipped ? "scaleY(-1)" : "";
   }
-  // The site's own board gets the same arrows, when it shows the same position.
-  const same = v.marks && i === here && !showSettings;
-  tell({ type: "movegrade:marks", squares: same ? v.marks.squares : [], arrows: same ? v.marks.arrows : [] });
   renderGame();
 }
 
@@ -597,7 +586,7 @@ function renderGame() {
   let prev = H / 2;
   const pts = sans.map((_, k) => { const v = y(k); if (v !== null) prev = v; return [x(k), prev]; });
   const dots = sans.map((_, k) => grades[k] && !grades[k].provisional && isBad(grades[k].cat) && mover(k) === me()
-    ? `<circle class="cat-${grades[k].cat}" cx="${pts[k][0].toFixed(1)}" cy="${Math.min(H - 5, Math.max(5, pts[k][1])).toFixed(1)}" r="4.5"/>` : "").join("");
+    ? `<circle fill="${QUALITY[grades[k].cat].color}" cx="${pts[k][0].toFixed(1)}" cy="${Math.min(H - 5, Math.max(5, pts[k][1])).toFixed(1)}" r="4.5"/>` : "").join("");
   const now = i < 0 ? "" : `<line class="now" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}"/>`;
   // Numbers and fixed class names only; nothing from the page reaches this markup.
   $("plot").innerHTML = `<path class="area" d="M0 ${H}L0 ${pts[0][1].toFixed(1)}${pts.map(([a, b]) => `L${a.toFixed(1)} ${b.toFixed(1)}`).join("")}L${W} ${prev.toFixed(1)}L${W} ${H}z"/>` +
@@ -620,13 +609,13 @@ window.addEventListener("keydown", (e) => {
   else if (mode.name !== "comment") back();
 });
 
-/** Tell the content script what to draw on the site's board. */
+/** The icons for the site's board: your last move, and the reply if there is one. */
 function postGrade() {
-  const g = !paused && !unreadable && here >= 0 ? grades[here] : null;
-  if (!g || !g.move || g.cat === "none") return tell({ type: "movegrade:grade", cat: null });
-  const m = MARK[g.cat];
-  tell({ type: "movegrade:grade", cat: g.cat, glyph: m.text || "", path: m.path || "", label: CATEGORIES[g.cat].label,
-    from: g.move.from, to: g.move.to, ply: g.ply, provisional: !!g.provisional });
+  const plies = paused || unreadable || here < 0 ? [] : [...new Set([follow(), here])];
+  const icons = plies.map((i) => grades[i])
+    .filter((g, n, all) => g && g.move && QUALITY[g.cat] && !(n === 0 && all[1] && all[1].move && all[1].move.to === g.move.to))
+    .map((g) => ({ to: g.move.to, label: CATEGORIES[g.cat].label, provisional: !!g.provisional, ...QUALITY[g.cat] }));
+  tell({ type: "movegrade:grade", icons });
 }
 
 // ----------------------------------------------------------------- messages
@@ -641,7 +630,7 @@ window.addEventListener("message", (ev) => {
   }
   if (d.type !== "movegrade:moves") return;
   heard = true;
-  context = d.mode;
+  mine = !!d.mine;
   paused = d.allowed ? "" : d.reason || "Paused";
   flipped = !!d.flipped;
   const shown = d.sans || [];
