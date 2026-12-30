@@ -5,6 +5,7 @@
 //      (never during a live game against a human -- that's engine assistance).
 //   2. Scrape the mainline move list (SAN) up to the currently selected move.
 //   3. Mount the overlay iframe and push it move-list updates.
+//   4. Draw the coach's badge and arrows on the site's own board.
 //
 // Both sites obfuscate or frequently change their markup, so the scraper is
 // structural rather than selector-based: it finds the element that contains
@@ -27,18 +28,21 @@
   let frame = null;
   let visible = true;
   let lastGrade = null;
-  let engineStatus = "";
   let lastPayload = "";
-  let pos = { left: 12, top: 12 };
+  let pos = null; // where the reader dragged the window, if they did
+  let size = { width: 360, height: 200 };
 
   // ---------------------------------------------------------------- board badge
+  // The same colours as overlay.css.
   const CAT_COLORS = {
-    brilliant: "#26c2a3", great: "#5c8bb0", best: "#81b64c", excellent: "#96bc4b",
-    good: "#95b776", book: "#a88865", inaccuracy: "#f7c631", mistake: "#ffa459",
-    miss: "#ff7769", forced: "#9c9c9c", blunder: "#fa412d",
-    mate: "#e8e8e8", none: "#4a4744",
+    brilliant: "#0b7768", great: "#2f6690", best: "#3a7431", excellent: "#54752a",
+    good: "#647250", book: "#7b5a3c", forced: "#626865", inaccuracy: "#e9b824",
+    mistake: "#e58a34", miss: "#ec8577", blunder: "#b3261e", mate: "#f3ebcf",
   };
-  const DARK_TEXT = new Set(["inaccuracy", "mate", "forced"]);
+  const DARK_TEXT = new Set(["inaccuracy", "mistake", "miss", "mate"]);
+  const SVG = "http://www.w3.org/2000/svg";
+  const HINT = "#d9730d";
+  let marks = null, marksEl = null, marksKey = "";
   let badge = null;
 
   /** The site's 8x8 board element and which colour sits at the bottom. */
@@ -102,10 +106,9 @@
     badge.id = "movegrade-badge";
     Object.assign(badge.style, {
       position: "fixed", display: "none", zIndex: "2147483646", pointerEvents: "none",
-      borderRadius: "50%", color: "#fff", fontWeight: "900", textAlign: "center",
-      fontFamily: "system-ui, Segoe UI, Roboto, sans-serif",
-      boxShadow: "0 1px 4px rgba(0,0,0,0.6)", textShadow: "0 1px 2px rgba(0,0,0,0.4)",
-      transition: "background 0.15s",
+      borderRadius: "50%", fontWeight: "700", textAlign: "center",
+      fontFamily: "Segoe UI, Helvetica, Arial, sans-serif",
+      boxShadow: "0 0 0 2px #fff",
     });
     document.documentElement.appendChild(badge);
     return badge;
@@ -124,18 +127,86 @@
       // overlap the square's top-right corner
       left: sqRect.right - size * 0.62 + "px",
       top: sqRect.top - size * 0.38 + "px",
-      background: CAT_COLORS[lastGrade.cat] || CAT_COLORS.none,
-      color: DARK_TEXT.has(lastGrade.cat) ? "#222" : "#fff",
+      background: CAT_COLORS[lastGrade.cat] || CAT_COLORS.forced,
+      color: DARK_TEXT.has(lastGrade.cat) ? "#1c1508" : "#fff",
       opacity: lastGrade.provisional ? "0.8" : "1",
     });
-    b.textContent = lastGrade.glyph;
-    b.title = `${lastGrade.label} (${lastGrade.evalAfter})`;
+    const key = lastGrade.glyph + lastGrade.path;
+    if (b.dataset.mark !== key) {
+      b.dataset.mark = key;
+      b.textContent = lastGrade.glyph;
+      if (lastGrade.path) {
+        const icon = document.createElementNS(SVG, "svg"), path = document.createElementNS(SVG, "path");
+        icon.setAttribute("viewBox", "0 0 24 24");
+        Object.assign(icon.style, { width: "62%", height: "100%", display: "block", margin: "0 auto" });
+        path.setAttribute("d", lastGrade.path);
+        path.setAttribute("fill", "currentColor");
+        icon.appendChild(path);
+        b.appendChild(icon);
+      }
+    }
+    b.title = lastGrade.label;
   }
-  window.addEventListener("resize", positionBadge);
-  window.addEventListener("scroll", positionBadge, true);
-  setInterval(positionBadge, 500);
+
+  // ---------------------------------------------------------------- arrows
+  /** Hints and threats, drawn over the site's board in units of one square. */
+  function positionMarks() {
+    const board = marks && findBoard();
+    const r = board && board.el.getBoundingClientRect();
+    if (!r || r.width < 50) { if (marksEl) marksEl.style.display = "none"; return; }
+    if (!marksEl) {
+      marksEl = document.createElementNS(SVG, "svg");
+      marksEl.id = "movegrade-marks";
+      marksEl.setAttribute("viewBox", "0 0 8 8");
+      Object.assign(marksEl.style, { position: "fixed", zIndex: "2147483645", pointerEvents: "none" });
+      document.documentElement.appendChild(marksEl);
+    }
+    Object.assign(marksEl.style, { display: "", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    const key = JSON.stringify([marks, board.flipped]);
+    if (key === marksKey) return;
+    marksKey = key;
+    const xy = (q) => {
+      const f = q.charCodeAt(0) - 97, k = +q[1];
+      return board.flipped ? [7 - f, k - 1] : [f, 8 - k];
+    };
+    const add = (name, attrs) => {
+      const el = document.createElementNS(SVG, name);
+      for (const k in attrs) el.setAttribute(k, attrs[k]);
+      marksEl.appendChild(el);
+    };
+    marksEl.replaceChildren();
+    for (const q of marks.squares) {
+      const [x, y] = xy(q);
+      add("rect", { x: x + 0.05, y: y + 0.05, width: 0.9, height: 0.9, fill: "none", stroke: HINT, "stroke-width": 0.1 });
+    }
+    for (const a of marks.arrows) {
+      const [x1, y1] = xy(a.from), [x2, y2] = xy(a.to);
+      const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+      const pt = (al, off) => `${x1 + 0.5 + ux * al - uy * off} ${y1 + 0.5 + uy * al + ux * off}`;
+      add("path", { fill: HINT, opacity: 0.85,
+        d: `M${pt(0.25, 0.08)}L${pt(len - 0.42, 0.08)}L${pt(len - 0.42, 0.23)}L${pt(len - 0.05, 0)}L${pt(len - 0.42, -0.23)}L${pt(len - 0.42, -0.08)}L${pt(0.25, -0.08)}z` });
+    }
+  }
+
+  const redraw = () => { positionBadge(); positionMarks(); };
+  window.addEventListener("resize", () => { redraw(); placeFrame(); lastSite = ""; sendSite(); });
+  window.addEventListener("scroll", redraw, true);
+  setInterval(redraw, 500);
 
   // ---------------------------------------------------------------- context
+  // Coaching during a game against a person is cheating on both sites, so when
+  // a page is unclear these say "no". `playing` marks the reader's own running
+  // game, which also locks every other tab (see below).
+  const PLAYING = { mode: "round", allowed: false, playing: true, reason: "Paused while you play" };
+  const NOTHING = { mode: "none", allowed: false, reason: "" };
+
+  /** A lichess player strip that belongs to a computer, not to a person who named themselves after one. */
+  function isComputer(ruser) {
+    const link = ruser.querySelector("a[href*='/@/']");
+    if (!link) return /stockfish/i.test(ruser.textContent || "");
+    return [...ruser.querySelectorAll(".utitle")].some((t) => (t.textContent || "").trim() === "BOT");
+  }
+
   function detectLichess() {
     const round = document.querySelector(".round__app");
     const analyse = document.querySelector(".analyse__moves, .tview2, .study__multiboard");
@@ -144,43 +215,72 @@
       const playing =
         document.body.classList.contains("playing") ||
         !!round.querySelector(".rcontrols .ricons");
-      const names = [...round.querySelectorAll(".ruser")].map((e) => e.textContent || "");
-      const vsEngine = names.some((t) => /stockfish|level\s*\d|\bBOT\b/i.test(t));
-      if (playing && !finished && !vsEngine) {
-        return { mode: "round", allowed: false, reason: "Paused: live game vs human", root: round };
-      }
-      return { mode: "round", allowed: true, reason: "", root: round };
+      const vsEngine = [...round.querySelectorAll(".ruser")].some(isComputer);
+      if (playing && !finished && !vsEngine) return PLAYING;
+      return { mode: finished ? "analysis" : "round", allowed: true, reason: "", root: round };
     }
     if (analyse) return { mode: "analysis", allowed: true, reason: "", root: analyse.closest("main") || analyse.parentElement || analyse };
-    return { mode: "none", allowed: false, reason: "" };
+    return NOTHING;
   }
+
+  const RESULT_RE = /^\s*(1-0|0-1|½-½|1\/2-1\/2)\s*$/;
 
   function detectChesscom() {
     const path = location.pathname;
     const board = document.querySelector("wc-chess-board, chess-board, .board");
-    if (!board) return { mode: "none", allowed: false, reason: "" };
+    // Puzzles and lessons are rated or already have their own help.
+    if (!board || !/^\/(analysis|events|watch|play|game|games|live|openings|explorer|endgames|practice)\b/.test(path)) return NOTHING;
     // The dedicated move-list element keeps chess.com's own engine lines
     // (which also contain SAN) out of the scrape.
-    const root =
-      document.querySelector("wc-move-list, wc-simple-move-list, .move-list, [class*='move-list-component']") ||
-      document.querySelector(".board-layout-sidebar, .sidebar-component, #board-layout-sidebar") ||
-      document.body;
+    const list = document.querySelector("wc-move-list, wc-simple-move-list, .move-list, [class*='move-list-component']");
+    const root = list || document.querySelector(".board-layout-sidebar, .sidebar-component, #board-layout-sidebar") || document.body;
 
-    const vsComputer = /\/play\/computer/.test(path);
-    const isLive = /\/(play\/online|game\/live|live)/.test(path) || /\/game\/\d+/.test(path);
-    const finished = !!document.querySelector(".game-over-modal-content, .game-result, .game-over-header-component, [class*='game-over']");
-    // Resign/draw controls are only rendered for a participant in a running game.
-    const playing = !!document.querySelector(
-      ".resign-button-component, button[aria-label='Resign'], [data-cy='resign'], .live-game-buttons-component, .game-controls-component .resign"
-    );
-    if (isLive && playing && !finished && !vsComputer) {
-      return { mode: "round", allowed: false, reason: "Paused: live game vs human", root };
+    const vsComputer = /^\/play\/(computer|coach)\b/.test(path) || /^\/game\/computer\b/.test(path);
+    // Live and daily games alike: anything under /play, /game or /live.
+    const againstPeople = /^\/(play|game|live)\b/.test(path) && !vsComputer;
+    const finished = !!document.querySelector(".game-over-modal-content, .game-result, .game-over-header-component, [class*='game-over']") ||
+      !!(list && [...list.querySelectorAll("*")].some((e) => !e.children.length && RESULT_RE.test(e.textContent || "")));
+    if (againstPeople && !finished) {
+      // Resign/draw controls are only rendered for a participant in a running game.
+      const playing = !!document.querySelector(
+        ".resign-button-component, button[aria-label='Resign'], [data-cy='resign'], .live-game-buttons-component, .game-controls-component .resign"
+      );
+      return playing ? PLAYING : { mode: "round", allowed: false, reason: "Paused until this game ends" };
     }
-    const mode = /\/analysis|\/events|\/watch/.test(path) ? "analysis" : "round";
-    return { mode, allowed: true, reason: "", root };
+    return { mode: vsComputer && !finished ? "round" : "analysis", allowed: true, reason: "", root };
   }
 
-  const detectContext = SITE === "chesscom" ? detectChesscom : detectLichess;
+  // A game in one tab locks the coach in all of them, so an analysis board in a
+  // second tab is no way around it. The entry expires in case a tab crashes.
+  const LIVE_KEY = "live:" + Math.random().toString(36).slice(2);
+  const LIVE_FOR = 3 * 60 * 1000;
+  let liveSaid = 0;
+  let liveTabs = {};
+  chrome.storage.local.get(null, (all) => {
+    for (const k in all) if (k.startsWith("live:")) liveTabs[k] = all[k];
+    update();
+  });
+  chrome.storage.onChanged.addListener((ch, area) => {
+    if (area !== "local") return;
+    let any = false;
+    for (const k in ch) if (k.startsWith("live:")) { any = true; if (ch[k].newValue) liveTabs[k] = ch[k].newValue; else delete liveTabs[k]; }
+    if (any) update();
+  });
+  function sayLive(playing) {
+    const now = Date.now();
+    if (playing && now - liveSaid > 20000) { liveSaid = now; chrome.storage.local.set({ [LIVE_KEY]: now }); }
+    if (!playing && liveSaid) { liveSaid = 0; chrome.storage.local.remove(LIVE_KEY); }
+  }
+  window.addEventListener("pagehide", () => sayLive(false));
+  const liveElsewhere = () => Object.keys(liveTabs).some((k) => k !== LIVE_KEY && Date.now() - liveTabs[k] < LIVE_FOR);
+
+  const detectSite = SITE === "chesscom" ? detectChesscom : detectLichess;
+  function detectContext() {
+    const ctx = detectSite();
+    sayLive(!!ctx.playing);
+    if (ctx.allowed && liveElsewhere()) return { mode: ctx.mode, allowed: false, reason: "Paused: you have a game open in another tab" };
+    return ctx;
+  }
 
   // ---------------------------------------------------------------- scraping
   function cleanSan(text) {
@@ -253,7 +353,7 @@
     // In analysis the user can step back through the game; grade the move
     // they are currently looking at rather than the last one in the list.
     const cut = activeIndex >= 0 ? activeIndex + 1 : sans.length;
-    return sans.slice(0, cut);
+    return { sans: sans.slice(0, cut), full: sans };
   }
 
   // ---------------------------------------------------------------- overlay
@@ -264,25 +364,53 @@
     frame.src = chrome.runtime.getURL("overlay/overlay.html");
     Object.assign(frame.style, {
       position: "fixed",
-      top: pos.top + "px",
-      left: pos.left + "px",
-      width: "440px",
-      height: "280px",
+      width: size.width + "px",
+      height: size.height + "px",
       border: "0",
       zIndex: "2147483647",
       background: "transparent",
       colorScheme: "normal",
       pointerEvents: "auto",
+      boxShadow: "0 3px 14px rgba(0, 0, 0, 0.35)",
     });
     document.documentElement.appendChild(frame);
+    placeFrame();
     chrome.storage.local.get("overlayPosTL", (v) => {
-      if (v.overlayPosTL) {
-        pos = v.overlayPosTL;
-        frame.style.top = pos.top + "px";
-        frame.style.left = pos.left + "px";
-      }
+      if (v.overlayPosTL) { pos = v.overlayPosTL; placeFrame(); }
     });
     return frame;
+  }
+
+  /** Where the reader put it, else beside the board; always fully on screen. */
+  function placeFrame() {
+    if (!frame) return;
+    const W = document.documentElement.clientWidth || innerWidth, H = innerHeight, gap = 12;
+    let at = pos;
+    if (!at) {
+      const b = findBoard(), r = b && b.el.getBoundingClientRect();
+      at = r && r.left >= size.width + gap * 2
+        ? { left: r.left - size.width - gap, top: Math.max(gap, r.top) }
+        : { left: W - size.width - gap, top: H - size.height - gap };
+    }
+    frame.style.left = Math.max(0, Math.min(W - size.width, at.left)) + "px";
+    frame.style.top = Math.max(0, Math.min(H - size.height, at.top)) + "px";
+  }
+
+  /** Whether the page is dark, and how much room there is. */
+  let lastSite = "";
+  function sendSite() {
+    if (!frame) return;
+    let dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    for (const el of [document.body, document.documentElement]) {
+      const c = (getComputedStyle(el).backgroundColor.match(/[\d.]+/g) || []).map(Number);
+      if (c.length < 3 || c[3] === 0) continue;
+      dark = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11 < 128;
+      break;
+    }
+    const msg = { type: "movegrade:site", dark, w: innerWidth, h: innerHeight };
+    if (JSON.stringify(msg) === lastSite) return;
+    lastSite = JSON.stringify(msg);
+    post(msg);
   }
 
   function post(msg) {
@@ -293,16 +421,18 @@
     const ctx = detectContext();
     if (ctx.mode === "none") {
       if (frame) frame.style.display = "none";
-      if (badge) badge.style.display = "none";
+      lastGrade = marks = null;
+      redraw();
       return;
     }
     mountFrame();
     frame.style.display = visible ? "" : "none";
-    let sans = [];
-    try { sans = ctx.allowed ? scrapeMoves(ctx) : []; } catch (e) { console.warn("[MoveGrade] scrape failed", e); }
+    sendSite();
+    let moves = { sans: [], full: [] };
+    try { if (ctx.allowed) moves = scrapeMoves(ctx); } catch (e) { console.warn("[MoveGrade] scrape failed", e); }
     const board = findBoard();
     const flipped = !!(board && board.flipped);
-    const payload = JSON.stringify({ mode: ctx.mode, allowed: ctx.allowed, reason: ctx.reason, sans, flipped });
+    const payload = JSON.stringify({ mode: ctx.mode, allowed: ctx.allowed, reason: ctx.reason, ...moves, flipped });
     if (payload === lastPayload) return;
     lastPayload = payload;
     post({ type: "movegrade:moves", ...JSON.parse(payload) });
@@ -312,7 +442,7 @@
   let timer = null;
   const observer = new MutationObserver((muts) => {
     // ignore mutations we cause ourselves (the iframe)
-    const ours = (n) => n === frame || n === badge;
+    const ours = (n) => n === frame || n === badge || n === marksEl || (marksEl && marksEl.contains(n)) || (badge && badge.contains(n));
     if (muts.every((m) => ours(m.target) || (m.target === document.documentElement && [...m.addedNodes].every(ours)))) return;
     clearTimeout(timer);
     timer = setTimeout(update, 150);
@@ -321,27 +451,33 @@
 
   window.addEventListener("message", (ev) => {
     const d = ev.data;
-    if (!d || typeof d !== "object") return;
+    // Only the panel may speak here, not the page around it.
+    if (!frame || ev.source !== frame.contentWindow || !d || typeof d !== "object") return;
     if (d.type === "movegrade:ready") {
-      lastPayload = "";
+      lastPayload = lastSite = "";
       update();
-    } else if (d.type === "movegrade:drag" && frame) {
-      pos.left = Math.max(0, Math.min(window.innerWidth - 80, pos.left + d.dx));
-      pos.top = Math.max(0, Math.min(window.innerHeight - 40, pos.top + d.dy));
-      frame.style.top = pos.top + "px";
-      frame.style.left = pos.left + "px";
+    } else if (d.type === "movegrade:drag") {
+      const r = frame.getBoundingClientRect();
+      pos = { left: r.left + d.dx, top: r.top + d.dy };
+      placeFrame();
     } else if (d.type === "movegrade:dragend") {
+      const r = frame.getBoundingClientRect();
+      pos = { left: r.left, top: r.top };
       chrome.storage.local.set({ overlayPosTL: pos });
-    } else if (d.type === "movegrade:resize" && frame) {
-      frame.style.height = Math.max(120, d.height) + "px";
+    } else if (d.type === "movegrade:resize") {
+      size = { width: Math.max(200, Math.min(600, d.width)), height: Math.max(40, Math.min(1200, d.height)) };
+      frame.style.width = size.width + "px";
+      frame.style.height = size.height + "px";
+      placeFrame();
     } else if (d.type === "movegrade:hide") {
       visible = false;
-      if (frame) frame.style.display = "none";
-    } else if (d.type === "movegrade:status") {
-      engineStatus = d.status || "";
+      frame.style.display = "none";
     } else if (d.type === "movegrade:grade") {
       lastGrade = d.cat ? d : null;
       positionBadge();
+    } else if (d.type === "movegrade:marks") {
+      marks = d.squares.length || d.arrows.length ? { squares: d.squares, arrows: d.arrows } : null;
+      positionMarks();
     }
   });
 

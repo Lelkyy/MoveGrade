@@ -43,7 +43,7 @@ export const CATEGORIES = {
   best:       { label: "Best",       glyph: "★"  },
   excellent:  { label: "Excellent",  glyph: "✓"  },
   good:       { label: "Good",       glyph: "✓"  },
-  book:       { label: "Book",       glyph: "📖" },
+  book:       { label: "Book",       glyph: "B" },
   forced:     { label: "Forced",     glyph: "→"  },
   inaccuracy: { label: "Inaccuracy", glyph: "?!" },
   miss:       { label: "Miss",       glyph: "✗"  },

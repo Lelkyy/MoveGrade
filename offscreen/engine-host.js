@@ -43,29 +43,50 @@ function safePost(port, msg) {
   try { port.postMessage(msg); } catch { ports.delete(port); }
 }
 
+// One engine, any number of tabs. Each tab has at most one request waiting; a
+// newer one replaces it. Tabs take turns, so checking a whole game in one tab
+// never cuts short the move you are waiting for in another.
+const waiting = new Map(); // port -> request
+let active = null;         // { port, id }
+
+async function pump() {
+  if (active || !waiting.size) return;
+  const [port, msg] = waiting.entries().next().value;
+  waiting.delete(port);
+  active = { port, id: msg.id };
+  // wait for whichever engine instance ends up ready (NNUE or fallback)
+  while (!engine.ready && !engineError) {
+    try { await engine.readyPromise; } catch { await new Promise((r) => setTimeout(r, 200)); }
+  }
+  const result = engineError || !ports.has(port) ? null : await engine.analyse(msg.fen, msg.depth, (snapshot) =>
+    safePost(port, { type: "progress", id: msg.id, snapshot })
+  );
+  safePost(port, { type: "result", id: msg.id, result });
+  active = null;
+  pump();
+}
+
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "movegrade-engine") return;
   ports.add(port);
   if (engineError) safePost(port, { type: "error", message: engineError });
   else if (engine.ready) safePost(port, { type: "ready" });
 
-  port.onMessage.addListener(async (msg) => {
+  const drop = () => {
+    waiting.delete(port);
+    if (active && active.port === port) engine.stop();
+  };
+  port.onMessage.addListener((msg) => {
     if (!msg) return;
-    if (msg.type === "stop") { engine.stop(); return; }
+    if (msg.type === "stop") drop();
     if (msg.type === "analyse") {
-      // wait for whichever engine instance ends up ready (NNUE or fallback)
-      while (engine && !engine.ready && !engineError) {
-        try { await engine.readyPromise; } catch { await new Promise((r) => setTimeout(r, 200)); }
-      }
-      if (!engine || engineError) { safePost(port, { type: "result", id: msg.id, result: null }); return; }
-      const result = await engine.analyse(msg.fen, msg.depth, (snapshot) =>
-        safePost(port, { type: "progress", id: msg.id, snapshot })
-      );
-      safePost(port, { type: "result", id: msg.id, result });
+      drop();
+      waiting.set(port, msg);
+      pump();
     }
   });
   port.onDisconnect.addListener(() => {
     ports.delete(port);
-    if (!ports.size) engine.stop();
+    drop();
   });
 });

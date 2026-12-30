@@ -3,9 +3,8 @@
 // extension's offscreen document. See offscreen/engine-host.js.
 
 export class RemoteEngine {
-  constructor({ onError, onStatus } = {}) {
+  constructor({ onError } = {}) {
     this.onError = onError || (() => {});
-    this.onStatus = onStatus || (() => {});
     this.ready = false;
     this.error = null;
     this.readyPromise = new Promise((res, rej) => { this._resolveReady = res; this._rejectReady = rej; });
@@ -14,26 +13,35 @@ export class RemoteEngine {
     this._connect();
   }
 
-  async _connect() {
+  async _connect(attempt = 0) {
     try {
-      this.onStatus("starting engine host…");
       const r = await chrome.runtime.sendMessage({ type: "movegrade:ensure-engine" });
       if (!r || !r.ok) throw new Error((r && r.error) || "no reply from background");
     } catch (e) {
       return this._fail("could not start engine host: " + e.message);
     }
-    this.port = chrome.runtime.connect({ name: "movegrade-engine" });
-    this.port.onMessage.addListener((m) => this._onMessage(m));
-    this.port.onDisconnect.addListener(() => {
+    const port = chrome.runtime.connect({ name: "movegrade-engine" });
+    this.port = port;
+    port.onMessage.addListener((m) => { attempt = 0; this._onMessage(m); });
+    port.onDisconnect.addListener(() => {
       const err = chrome.runtime.lastError;
-      if (!this.error) this._fail("engine host disconnected" + (err ? ": " + err.message : ""));
+      if (this.error || this.port !== port) return;
+      this.port = null;
+      for (const [, p] of this.pending) p.resolve(null);
+      this.pending.clear();
+      // The host page may exist before its script is listening (two tabs opened
+      // together), and Chrome may close it later. Both pass; try again.
+      if (attempt < 20) setTimeout(() => this._connect(attempt + 1), 100 + attempt * 50);
+      else this._fail("engine host disconnected" + (err ? ": " + err.message : ""));
     });
-    this._startupTimer = setTimeout(() => {
+    clearTimeout(this._startupTimer);
+    if (!this.ready) this._startupTimer = setTimeout(() => {
       if (!this.ready && !this.error) this._fail("engine host did not become ready within 30s");
     }, 30000);
   }
 
   _fail(msg) {
+    clearTimeout(this._startupTimer);
     this.error = msg;
     this.onError(msg);
     if (!this.ready) this._rejectReady(new Error(msg));
@@ -59,7 +67,8 @@ export class RemoteEngine {
 
   analyse(fen, depth, onProgress) {
     return new Promise((resolve) => {
-      if (this.error || !this.port) return resolve(null);
+      if (this.error) return resolve(null);
+      if (!this.port) return setTimeout(() => resolve(null), 500); // reconnecting; the caller asks again
       const id = this.nextId++;
       // a newer request supersedes anything still in flight from this panel
       for (const [oldId, p] of this.pending) { p.resolve(null); this.pending.delete(oldId); }

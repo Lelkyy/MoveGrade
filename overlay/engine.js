@@ -67,6 +67,7 @@ export class Engine {
       depth: cur.maxDepthSeen,
       ms: cur.ms,
       elapsed: Date.now() - cur.started,
+      stopped: !!cur.stopped, // cut short, so not worth `ms`
     };
   }
 
@@ -136,6 +137,7 @@ export class Engine {
         const q = () => start();
         q.cancel = () => resolve(null);
         this.queued = q;
+        this.current.stopped = true;
         this.send("stop");
       } else {
         start();
@@ -144,7 +146,9 @@ export class Engine {
   }
 
   stop() {
-    if (this.current) this.send("stop");
+    if (!this.current) return;
+    this.current.stopped = true;
+    this.send("stop");
   }
 
   terminate() {

@@ -1,67 +1,54 @@
 # MoveGrade
 
-Chrome extension that overlays a live move-quality badge on lichess.org and chess.com —
-**Brilliant / Great / Best / Excellent / Good / Book / Forced / Inaccuracy / Miss / Mistake / Blunder** —
-after every move, plus a colour strip of the whole game so far. Stockfish 16
-(NNUE, WebAssembly) runs locally inside the extension; nothing is sent anywhere.
-Moves that are still theory are named and graded **Book** against a database of
-3,328 openings rather than against the engine.
+A chess coach for lichess.org and chess.com, as a Chrome extension. After each
+move it says what the move did and why, in plain words. When you slip, it lets
+you try again before it shows you the answer. Stockfish 16 runs on your own
+computer; nothing is sent anywhere.
 
-Works on:
+## What it does
 
-- games you **watch** (lichess TV, spectating, broadcasts, chess.com events/watch)
-- the **analysis board** and **studies** on either site (steps with you as you click through moves)
-- games **against the computer** (lichess Stockfish level N / BOT accounts, chess.com `/play/computer`)
-- **finished** games
+- **Explains every move.** "Black can take your queen on e5. Nothing protects it there."
+- **Try again.** Go back to the position before your mistake and look for a
+  better move on a small board. The answer stays hidden until you ask.
+- **Hints in three steps:** the idea, then the piece, then the move with an arrow on the site's board.
+- **What's the threat?** Shows what the other side would do with a free move.
+- **See why** and **Better move** play the engine's line one move at a time, with a comment on each.
+- **Review game** lists the moves that cost you most and names one habit to work on.
+- Names the opening from a book of 3,328 lines, and grades each move from Brilliant to Blunder.
 
-Both sites change their markup often (lichess even randomises tag names), so
-the scraper is structural: it looks for the element holding the most SAN-like
-nodes (scoped to `wc-move-list` on chess.com) and uses the `.selected` /
-`.active` / `.a1t` marker for the current move.
+It works on analysis boards and studies, finished games, games against the
+computer, and lichess games or chess.com events you're only watching.
 
-It deliberately stays paused during a live game you are playing against a human
-opponent — real-time engine feedback there counts as engine assistance under
-lichess's rules and will get an account flagged. The overlay shows
-"Paused: live game vs human" instead and resumes once the game is over.
+## Fair play
 
-## Install (unpacked)
+The coach is off during games against people, including daily games, because
+engine help there is cheating on both sites. While you have such a game open,
+every other tab is locked too. Puzzles and lessons are left alone. It can't see
+other browsers or devices, or a daily game you've closed, so don't use it to
+study a game that's still going.
 
-**[Download MoveGrade.zip](https://github.com/Leonid-Elkin/MoveGrade/releases/latest/download/MoveGrade.zip)** — always the current release.
+## Install
 
-1. Unzip it; you get a `MoveGrade` folder.
-2. Open `chrome://extensions`, turn on **Developer mode** (top right).
-3. Click **Load unpacked** and pick that `MoveGrade` folder.
-4. Open any lichess game / analysis page. The panel appears top-right.
+1. Get the code: `git clone https://github.com/Lelkyy/MoveGrade.git`
+2. Open `chrome://extensions` and turn on **Developer mode** (top right).
+3. Click **Load unpacked** and pick the `MoveGrade` folder.
+4. Open a finished game or an analysis board on either site.
 
-Cloning the repo works just as well — pick the checkout in step 3. Chrome keeps
-loading the folder from where it is, so do not delete it afterwards.
+Chrome keeps loading the folder from where it is, so don't delete it. After
+updating the code, press the reload arrow on the extension's card and refresh
+the chess tab.
 
-To cut a new release, bump `version` in `manifest.json`, then:
+Drag the window by its title bar. The toolbar button hides it and brings it
+back. Settings cover which side to coach, thinking time, light or dark, window
+size, pieces and board colours.
 
-```
-sh tools/package.sh
-gh release create v<version> dist/MoveGrade.zip
-```
+## How the coach knows
 
-The asset has to keep the name `MoveGrade.zip` for the download link above to
-go on working.
-
-The toolbar icon shows/hides the panel. Drag it by its title bar; the position
-is remembered. ⚙ opens settings: think time (0.2–5s), piece set (cburnett /
-merida / alpha), board colours, mini-board on/off, background grading of
-earlier moves.
-
-The panel shows a mini board with the graded move highlighted and its badge
-pinned to the destination square, an eval bar, the eval before → after, the
-win-chance lost, the name of the opening being played, and the engine's
-preferred line when the move wasn't best.
-The strip at the bottom is one dot per move of the game — click any dot to
-review that move.
-
-**On-board badge.** The badge is also drawn directly on the site's board, on
-the destination square of the latest move (chess.com-review style), slightly
-transparent while the grade is still provisional. ⊡ hides the panel, leaving
-just the on-board badge; the extension's toolbar icon shows the panel again.
+`overlay/coach.js` writes every sentence from the board and the engine's lines.
+No language model is involved. A claim such as "wins the knight" is only made
+after playing the line out and counting the exchange; when there's no reason it
+can show, the coach says how the evaluation changed and leaves it there. Gains
+that depend on a long line can still be missed.
 
 ## How grading works
 
@@ -144,14 +131,18 @@ manifest.json          MV3 manifest (CSP allows wasm)
 background.js          toolbar-button toggle; creates the offscreen engine document
 offscreen/             engine host page: owns the Stockfish worker, serves panels over a runtime port
 overlay/remote-engine.js  panel-side proxy to the offscreen engine
-content.js             lichess/chess.com DOM scraping + iframe mounting + human-game guard
-overlay/overlay.html   the panel (runs as an extension page inside an iframe)
+content.js             reads the page's moves, mounts the window, draws arrows, holds the fair-play locks
+overlay/overlay.html   the coach's window (runs as an extension page inside an iframe)
 overlay/overlay.js     game state, engine scheduling, rendering
+overlay/coach.js       the coach's words: reasons, hints, threats, review
+overlay/board.js       the small board (click, drag or keyboard)
+overlay/icons.js       drawn marks
 overlay/engine.js      UCI wrapper around the Stockfish worker
 overlay/classify.js    win%-based classification + the book rule
 overlay/book.js        generated opening book (position key -> ECO name)
 overlay/book-key.js    the position-keying used by the book, both sides of the build
 tools/build-book.mjs   rebuilds overlay/book.js from tools/eco/*.tsv
+tools/check-coach.mjs  checks the coach's words on known positions
 tools/check-book.mjs   book coverage and grading checks
 tools/eco/             ECO tables from lichess-org/chess-openings (CC0)
 engine/                stockfish-nnue-16-single.{js,wasm} + NNUE net (40 MB)
@@ -172,5 +163,5 @@ window.postMessage({ type: "movegrade:moves", mode: "analysis", allowed: true, r
 ## Credits
 
 Stockfish (GPL-3.0) via stockfish.js, chess.js (BSD-2-Clause). See the LICENSE
-files in `engine/` and `lib/`. Opening names from
+files in `engine/` and `lib/`. The typeface is Atkinson Hyperlegible Next (OFL-1.1, `overlay/fonts/`). Opening names from
 [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0-1.0).

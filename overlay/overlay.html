@@ -1,66 +1,89 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <title>MoveGrade</title>
   <link rel="stylesheet" href="overlay.css" />
 </head>
 <body>
-  <div id="panel">
-    <div id="bar">
-      <span id="logo">♞</span>
-      <span id="title">MoveGrade</span>
-      <span id="status">loading engine…</span>
-      <button id="gear" title="Settings">⚙</button>
-      <button id="close" title="Hide this panel (the badge stays on the board; click the toolbar icon to show the panel again)">⊡</button>
-    </div>
+  <main id="panel" aria-label="MoveGrade coach">
+    <header id="bar">
+      <img id="logo" src="../pieces/cburnett/wN.svg" alt="" draggable="false" />
+      <h1 id="name">MoveGrade</h1>
+      <button id="gear" class="icon" aria-label="Settings" title="Settings" aria-expanded="false" data-icon="settings"></button>
+      <button id="fold" class="icon" aria-label="Make smaller" title="Make smaller" data-icon="smaller"></button>
+      <button id="close" class="icon" aria-label="Close" title="Close (the toolbar button brings it back)" data-icon="cross"></button>
+    </header>
 
-    <div id="settings" hidden>
-      <div class="row">
-        <span>Think time</span>
-        <input id="think" type="range" min="200" max="5000" step="100" />
-        <span id="thinkVal" class="val"></span>
+    <div id="body">
+      <div id="boardWrap" hidden>
+        <div id="evalbar" aria-hidden="true"><div id="evalfill"></div></div>
+        <div id="board"></div>
       </div>
-      <div class="row">
-        <span>Pieces</span>
+
+      <section id="coach">
+        <div id="say" aria-live="polite">
+          <span id="mark" class="mark cat-none" hidden></span>
+          <h2 id="title">Starting the engine</h2>
+          <p id="text"></p>
+        </div>
+        <button id="speak" class="icon" aria-label="Read this aloud" title="Read this aloud" data-icon="speak"></button>
+        <div id="extra"></div>
+        <div id="actions"></div>
+        <p id="opening" hidden></p>
+        <p id="standing" hidden></p>
+      </section>
+
+      <form id="settings" hidden>
+        <label for="side">Coach me as</label>
+        <select id="side">
+          <option value="auto">The side at the bottom</option>
+          <option value="w">White</option>
+          <option value="b">Black</option>
+        </select>
+        <label for="think">Thinking time</label>
+        <span class="range"><input id="think" type="range" min="200" max="5000" step="100" /><output id="thinkVal" for="think"></output></span>
+        <label for="theme">Colours</label>
+        <select id="theme">
+          <option value="auto">Match the site</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+        <label for="size">Window size</label>
+        <select id="size">
+          <option value="34">Small</option>
+          <option value="40">Medium</option>
+          <option value="48">Large</option>
+        </select>
+        <label for="pieceSet">Pieces</label>
         <select id="pieceSet"></select>
-      </div>
-      <div class="row">
-        <span>Board</span>
+        <label for="boardTheme">Board</label>
         <select id="boardTheme">
           <option value="green">Green</option>
           <option value="brown">Brown</option>
           <option value="blue">Blue</option>
           <option value="grey">Grey</option>
         </select>
-      </div>
-      <label class="row"><input id="backfill" type="checkbox" /> Grade earlier moves in background</label>
-      <label class="row"><input id="showBoard" type="checkbox" /> Show mini board</label>
+        <label class="tick"><input id="showBoard" type="checkbox" /> Keep the small board open</label>
+        <label class="tick"><input id="backfill" type="checkbox" /> Check the whole game, not only this move</label>
+        <button type="submit" class="act primary">Done</button>
+      </form>
     </div>
 
-    <div id="main">
-      <div id="boardWrap">
-        <div id="evalbar"><div id="evalfill"></div><span id="evaltext">0.0</span></div>
-        <div id="board"></div>
+    <footer id="game" hidden>
+      <div id="graph">
+        <svg id="plot" aria-hidden="true"></svg>
+        <input id="scrub" type="range" min="0" value="0" aria-label="Move in the game" />
       </div>
-
-      <div id="info">
-        <div id="badgeRow">
-          <div id="badge" class="cat-none"><span id="glyph">·</span></div>
-          <div>
-            <div id="label" class="cat-none">Waiting for moves</div>
-            <div id="move">—</div>
-          </div>
-        </div>
-        <div id="evals"><span id="evalBefore">·</span><span class="arrow">→</span><span id="evalAfter">·</span></div>
-        <div id="opening"></div>
-        <div id="detail"></div>
-        <div id="bestline"></div>
+      <div id="nav">
+        <button id="prev" class="icon" aria-label="Previous move" title="Previous move" data-icon="prev"></button>
+        <span id="where"></span>
+        <button id="next" class="icon" aria-label="Next move" title="Next move" data-icon="next"></button>
+        <span id="status" role="status"></span>
+        <button id="reviewBtn" class="act">Review game</button>
       </div>
-    </div>
-
-    <div id="history"></div>
-  </div>
+    </footer>
+  </main>
   <script type="module" src="overlay.js"></script>
 </body>
 </html>
