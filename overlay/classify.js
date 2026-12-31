@@ -53,8 +53,6 @@ const BOOK_MIN_CP = -150;
 // it is playable. Either the opponent's last move handed over a lot (`slip`), or
 // it handed over something and only this takes it, or it is the only good move.
 const GREAT = { near: 0.01, stand: 0.42, slip: 0.20, some: 0.10, ahead: 0.10, only: 0.30, already: 0.90 };
-// Best: the engine's own move, or one it can hardly tell from it.
-const BEST = 0.01;
 // Brilliant: a piece is really on offer, and giving it up costs next to nothing.
 const BRILLIANT = { offer: 2, slip: 0.02, stand: 0.42, winning: 0.98 };
 // Miss: a chance let go, without wrecking the position. chess.com's two halves:
@@ -222,6 +220,7 @@ export function classify(before, after, fenBefore, san, ply, more = {}) {
   if (mateBefore && !isEngineBest) {
     // Checkmate next move, passed over for something slower, is always a Miss.
     if (mateBefore === 1 && mateAfter !== 1) return res("miss");
+    // A quicker checkmate than the engine found beats its move, so that one is Best.
     if (mateAfter) return res(mateAfter < mateBefore ? "best" : "excellent");
     if (mateBefore <= MISS.matein) return res("miss");
   }
@@ -239,7 +238,8 @@ export function classify(before, after, fenBefore, san, ply, more = {}) {
       (gain >= GREAT.some && ahead >= GREAT.ahead) ||
       (ahead >= GREAT.only && !move.captured && !inCheck))) return res("great");
   }
-  if (isEngineBest || (!slipped && lost <= BEST)) return res("best");
+  // Best is the one best move. Anything close to it, however close, is Excellent.
+  if (isEngineBest) return res("best");
 
   if (lost > EXCELLENT && lost < INACCURACY) {
     const trick = isTricky(fenBefore, move, fenAfter, before, after, rating, recapture);

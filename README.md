@@ -72,8 +72,8 @@ even position. That idea and the first column of limits are chess.com's, from
 
 | Type       | Expected points lost | here |
 |------------|------|------|
-| Best       | none | the engine's own move, or up to 0.01 |
-| Excellent  | up to 0.02 | 0.02 |
+| Best       | none | the engine's own move and nothing else |
+| Excellent  | up to 0.02 | 0.02, however close to the best move |
 | Good       | up to 0.05 | 0.04 |
 | Inaccuracy | up to 0.10 | 0.08 |
 | Mistake    | up to 0.20 | 0.23 |
@@ -131,7 +131,8 @@ average, and within 5 points for 62% of them.
 ### Thinking time
 
 Every position gets 0.4 s, up to four of them at once, and the icon shows up
-sooner from a 0.1 s look. Longer didn't bring the verdicts closer to chess.com's:
+sooner from a 0.1 s look, except Best and Excellent, which wait for the full
+0.4 s because a quick look can't tell them apart. Longer didn't bring the verdicts closer to chess.com's:
 at 1 s they agreed no better. You can still raise it in the settings. Once given,
 a verdict doesn't change. A game with 67 moves took 7 seconds on the laptop this
 was built on, and 53 before version 0.10.

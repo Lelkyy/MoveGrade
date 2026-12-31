@@ -280,8 +280,7 @@ export function comment(g, fen, me, last) {
   const them = you ? side(other(m.color)) : "you";
   const who = you ? g.san : `${side(m.color)}'s ${g.san}`;
   if (g.cat === "mate") return { title: "Checkmate", text: you ? "That's the game. Well played." : `${side(m.color)} wins. Let's look at where it turned.`, theme: null };
-  // Best covers moves the engine can hardly tell from its own; only its own is "the" best.
-  const title = `${who} ${g.cat === "best" && !g.isEngineBest ? "is among the best moves" : TITLES[g.cat] || "played"}`;
+  const title = `${who} ${TITLES[g.cat] || "played"}`;
   const uci = m.from + m.to + (m.promotion || "");
 
   if (isBad(g.cat)) {

@@ -27,7 +27,9 @@ const Q = "r2q1rk1/pp2bppp/2n1bn2/3p4/3N4/2N1B3/PPP1BPPP/R2Q1RK1 w - - 0 11";
 console.log("by points lost (rating 1500, where 100 centipawns from level is 0.094):");
 const from = (after, best = 0) => grade(Q, "h3", res(["d4e6", best], ["f2f4", best - 5]), res(["a7a6", -after]), { rating: 1500 });
 is("the engine's own move", "best", grade(Q, "Nxe6", res(["d4e6 f7e6", 20], ["f2f4", 15]), res(["f7e6", -20]), { rating: 1500 }));
-is("less than 0.01 lost", "best", from(-8));
+is("less than 0.01 lost", "excellent", from(-8));
+is("nothing lost, but not the engine's move", "excellent", from(0));
+is("scored a touch above the engine's move", "excellent", from(6));
 is("0.015 lost", "excellent", from(-16));
 is("0.03 lost", "good", from(-32));
 is("0.05 lost", "inaccuracy", from(-53));
@@ -71,6 +73,7 @@ is("a chance given back and the game with it", "blunder", grade(HUNG, "h3", res(
 const M1 = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1";
 is("checkmate in one passed over", "miss", grade(M1, "h3", res(["a1a8", 0, 1], ["h2h3", 600]), res(["h7h6", -600])));
 is("checkmate in seven let slip, still winning", "excellent", grade(M1, "h3", res(["a1a7", 0, 7], ["h2h3", 1800]), res(["h7h6", -1800])));
+is("a quicker checkmate than the engine found", "best", grade(M1, "h3", res(["a1a7", 0, 5], ["h2h3", 0, 6]), res(["h7h6", 0, -3])));
 is("a slower checkmate", "excellent", grade(M1, "h3", res(["a1a7", 0, 3], ["h2h3", 0, 5]), res(["h7h6", 0, -5])));
 is("checkmate", "mate", grade(M1, "Ra8#", res(["a1a8", 0, 1]), none));
 is("one legal move", "forced", grade("k7/8/8/8/8/8/6q1/7K w - - 0 1", "Kxg2", res(["h1g2", 0]), res(["a8a7", 0])));
@@ -82,7 +85,7 @@ ok("Brilliant names the piece and the follow-up", /bishop on h7 for Black to tak
 c = say(GIFT, "Bxh7+", res(["e1g1", 275], ["d3h7 g8h7 f3g5", 260]), taken);
 ok("Brilliant doesn't claim to be the engine's choice when it isn't", /to take, and it works\./.test(c.text), c);
 c = say(Q, "h3", res(["d4e6", 0], ["f2f4", -5]), res(["a7a6", 4]), { rating: 1500 });
-ok("nor does Best", c.title === "h3 is among the best moves", c);
+ok("a move just behind the best is called excellent", c.title === "h3 is excellent", c);
 c = say(GIFT, "Bxh7+", res(["e1g1", 60], ["a2a3", 40]), res(["g8h7 f3g5", 10], ["g8h8", -200]));
 ok("Tricky says what it does and that an answer exists", /offers the bishop on h7/.test(c.text) && /one good answer/.test(c.text), c);
 c = say(HUNG, "h3", res(["e3g5 e7g5 d1d5", 420], ["f2f4", 250]), res(["g5e4", -10]), { was: 20 });

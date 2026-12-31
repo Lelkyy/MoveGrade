@@ -451,7 +451,7 @@ function commentView(i, base) {
     if (myMove) actions.push({ text: "Retry", primary: true, run: () => startTry(i, `You played ${sans[i]}. What's better?`) });
     if (c.line) actions.push({ text: c.show, run: () => startLine(`What happens after ${sans[i]}`, c.line.fen, c.line.pv, mode) });
     actions.push(best);
-  } else if (["good", "tricky", "excellent"].includes(g.cat) && !g.isEngineBest && g.loss > 0) {
+  } else if (["good", "tricky", "excellent"].includes(g.cat) && !g.isEngineBest) {
     actions.push(best);
   }
   if (touring) {
@@ -744,6 +744,8 @@ function postGrade() {
   const plies = paused || unreadable || here < 0 ? [] : [...new Set([follow(), here])];
   const icons = plies.map((i) => grades[i])
     .filter((g, n, all) => g && g.move && QUALITY[g.cat] && !(n === 0 && all[1] && all[1].move && all[1].move.to === g.move.to))
+    // A quick look can't tell the best move from one close behind it, so those two wait for the full one.
+    .filter((g) => !(g.provisional && (g.cat === "best" || g.cat === "excellent")))
     .map((g) => ({ to: g.move.to, label: CATEGORIES[g.cat].label, provisional: !!g.provisional, ...QUALITY[g.cat] }));
   tell({ type: "movegrade:grade", icons });
 }
