@@ -437,7 +437,8 @@ export function review(grades, fens, me) {
   const themes = Object.entries(count)
     // "Position" covers whatever has no concrete reason, so it comes last.
     .sort((a, b) => (a[0] === "position") - (b[0] === "position") || b[1] - a[1]).map(([key, n]) => ({ key, n, ...THEMES[key] }));
-  return { moments: bad.sort((a, b) => b.g.loss - a.g.loss).slice(0, 5).sort((a, b) => a.ply - b.ply), themes, total: bad.length };
+  bad.sort((a, b) => b.g.loss - a.g.loss);
+  return { worst: bad[0], moments: bad.slice(0, 5).sort((a, b) => a.ply - b.ply), themes, total: bad.length };
 }
 
 /** "Nxe5+" as a person would say it, for reading aloud. */

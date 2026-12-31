@@ -145,6 +145,7 @@ let paused = "", pausedWhy = "", unreadable = false, flipped = false, heard = fa
 let generation = 0;
 let asking = 0;
 let progress = "";
+let reviewed = false; // the review has opened by itself for this game
 const evalCache = new Map(); // fen -> analysis result
 
 const QUICK_MS = 150;
@@ -241,7 +242,7 @@ async function run() {
   if (gen !== generation) return;
   // The reply too: its position is the "before" of your next move.
   if (here >= 0 && here !== cur()) await gradePly(here, gen, settings.thinkMs, true);
-  if (gen !== generation || !settings.backfill) return;
+  if (gen !== generation || !(settings.backfill || mode.name === "review")) return;
   const todo = [];
   for (let i = here; i >= 0; i--) todo.push(i);
   for (let i = here + 1; i < sans.length; i++) todo.push(i);
@@ -416,6 +417,7 @@ function lineView() {
 function startReview() {
   selected = -1;
   setMode({ name: "review" });
+  if (!settings.backfill) run();
 }
 
 function reviewView() {
@@ -423,11 +425,14 @@ function reviewView() {
   const done = grades.filter((g) => g && !g.provisional).length;
   const mine = accuracy(grades, me()), theirs = accuracy(grades, me() === "w" ? "b" : "w");
   let text = mine === null ? "" : `Your accuracy was ${mine}%.` + (theirs === null ? "" : ` ${sideName(me() === "w" ? "b" : "w")}'s was ${theirs}%.`);
-  if (done < sans.length) text += ` I've checked ${done} of ${sans.length} moves so far.`;
-  else if (r.total) text += r.moments.length > 1 ? " These moves cost you the most. Pick one and try it again." : " One move cost you. Pick it and try again.";
-  else text += " I didn't find a move worth correcting.";
+  const actions = [];
+  if (done < sans.length) text = `I'm going through your moves, ${done} of ${sans.length} so far.`;
+  else if (r.worst) {
+    text += ` Your costliest move was ${label(r.worst.ply)}. ${r.worst.c.text}`;
+    actions.push({ text: "Try it again", primary: true, run: () => { goTo(r.worst.ply); startTry(r.worst.ply, `You played ${sans[r.worst.ply]}. What's better?`); } });
+  } else text += " I didn't find a move worth correcting.";
   return say(`Your game as ${sideName(me())}`, text, {
-    review: r, actions: [{ text: "Back", run: back }], board: null,
+    review: done < sans.length ? null : r, actions: [...actions, { text: "Back", run: back }], board: null,
   });
 }
 
@@ -649,6 +654,16 @@ window.addEventListener("message", (ev) => {
     // Someone in the middle of an exercise should not lose it to a reply.
     const busy = ["try", "line", "review"].includes(mode.name) || (mode.name === "hint" && mode.prev.name === "try");
     if (!busy || keep < Math.min(oldLength, was + 1)) mode = { name: "comment" };
+  }
+  // When a game ends, the review opens by itself, once.
+  const over = d.ended || (mine && sans.length > 0 && new Chess(fens.at(-1)).isGameOver());
+  if (!over) reviewed = false;
+  else if (!reviewed && !paused && sans.length > 1) {
+    reviewed = true;
+    settings.folded = false;
+    applySettings();
+    selected = -1;
+    mode = { name: "review" };
   }
   postGrade();
   render();

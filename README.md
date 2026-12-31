@@ -14,7 +14,7 @@ says why in plain words. It never tells you what to play in advance. Stockfish
 - **Try again.** Go back to the position before your mistake and look for a
   better move on a small board. Hints are there if you're stuck.
 - **See why** and **Better move** play the engine's line one move at a time, with a comment on each.
-- **Review game** lists the moves that cost you most and names one habit to work on.
+- **The review opens by itself** when your game ends. It lists the moves that cost you most and names one habit to work on.
 - Names the opening from a book of 3,328 lines.
 
 It works on analysis boards and studies, finished games, games against the

@@ -163,7 +163,7 @@
         !!round.querySelector(".rcontrols .ricons");
       const vsEngine = [...round.querySelectorAll(".ruser")].some(isComputer);
       if (playing && !finished && !vsEngine) return playingBecause("lichess says you are playing, and the opponent has no Stockfish or BOT label");
-      return { mode: finished ? "analysis" : "round", mine: playing && !finished, allowed: true, reason: "", root: round };
+      return { mode: finished ? "analysis" : "round", over: finished, mine: playing && !finished, allowed: true, reason: "", root: round };
     }
     if (analyse) return { mode: "analysis", allowed: true, reason: "", root: analyse.closest("main") || analyse.parentElement || analyse };
     return NOTHING;
@@ -190,7 +190,7 @@
     const people = path.match(/^\/(play\/online|live|game\/live|game\/daily|game\/\d+)\b/);
     if (people && resign && !finished) return playingBecause(`the address is ${people[0].replace(/\d+$/, "…")} and there is a Resign button`);
     const vsComputer = /^\/(play|game)\/(computer|coach)\b/.test(path);
-    return { mode: vsComputer && !finished ? "round" : "analysis", mine: vsComputer && !finished, allowed: true, reason: "", root };
+    return { mode: vsComputer && !finished ? "round" : "analysis", over: finished, mine: vsComputer && !finished, allowed: true, reason: "", root };
   }
 
   // A game in one tab locks the coach in all of them, so an analysis board in a
@@ -227,8 +227,27 @@
   const liveElsewhere = () => Object.keys(liveTabs).some((k) => k !== LIVE_KEY && Date.now() - liveTabs[k] < LIVE_FOR);
 
   const detectSite = SITE === "chesscom" ? detectChesscom : detectLichess;
+  let running = null;  // the last look at the reader's own running game
+  let runningAt = 0;
+  let ended = false;   // that game has ended on this page
   function detectContext() {
-    const ctx = detectSite();
+    let ctx = detectSite();
+    if (ctx.playing || ctx.mine) {
+      running = ctx;
+      runningAt = Date.now();
+      ended = false;
+    } else if (running && ctx.over) {
+      running = null;
+      ended = true;
+    } else if (running && running.playing && ctx.mode !== "none") {
+      // The Resign button can vanish for a moment, say behind "Are you sure?".
+      // Stay paused until there is a result, or it has been gone for a while.
+      if (Date.now() - runningAt < 10000) ctx = running;
+      else { running = null; ended = true; }
+    } else if (ctx.mode === "none") {
+      running = null;
+      ended = false;
+    }
     sayLive(!!ctx.playing);
     if (ctx.allowed && liveElsewhere()) return { mode: ctx.mode, allowed: false, reason: "Paused: you have a game open in another tab", why: "another chess tab has a running game against a person" };
     return ctx;
@@ -384,7 +403,7 @@
     try { if (ctx.allowed) moves = scrapeMoves(ctx); } catch (e) { console.warn("[MoveGrade] scrape failed", e); }
     const board = findBoard();
     const flipped = !!(board && board.flipped);
-    const payload = JSON.stringify({ mode: ctx.mode, mine: !!ctx.mine, allowed: ctx.allowed, reason: ctx.reason, why: ctx.why, ...moves, flipped });
+    const payload = JSON.stringify({ mode: ctx.mode, mine: !!ctx.mine, ended, allowed: ctx.allowed, reason: ctx.reason, why: ctx.why, ...moves, flipped });
     if (payload === lastPayload) return;
     lastPayload = payload;
     post({ type: "movegrade:moves", ...JSON.parse(payload) });
