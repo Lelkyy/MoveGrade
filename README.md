@@ -84,7 +84,7 @@ MoveGrade reads those words:
 | Brilliant | leaves a piece to be taken for at least two pawns less than it's worth and costs 0.02 at most; not when you're clearly worse afterwards, or when any other move would win as well |
 | Great     | the best move after the opponent's last one gave away 0.20, or 0.10 when the next best move is clearly weaker; or the only good move in a quiet position. Never a plain recapture |
 | Tricky    | a Good move or an Inaccuracy that offers a piece, threatens checkmate or forks, when only one reply answers it well and the best move isn't the same kind of threat |
-| Miss      | the opponent gave you a chance and your move gives all of it back without losing the game; also a checkmate in three or fewer passed over |
+| Miss      | the opponent's last move gave you a chance worth 0.09 or more and yours gives back 40% of it or more; or there was material to win, however long it had been there, and you passed it up (0.10 or more). Not when you end up clearly lost. Also a checkmate in three or fewer passed over |
 | Book      | still in a named opening (see [Opening book](#opening-book)) |
 | Forced    | the only legal move. chess.com doesn't document this one |
 
@@ -100,8 +100,8 @@ chess.com with its own labels in the file:
 |                                     | 0.8 rules | now |
 |-------------------------------------|------|------|
 | same verdict, all moves             | 79% | 85% |
-| same verdict, moves that either side marks | 31% | 46% |
-| Misses found                        | 8% | 52% |
+| same verdict, moves that either side marks | 31% | 47% |
+| Misses found                        | 8% | 73% |
 | Blunders found                      | 76% | 86% |
 | Brilliants found                    | 0 of 3 | 3 of 3, and 1 more |
 
@@ -109,7 +109,9 @@ Both columns use the same search time. chess.com's export doesn't mark plain
 moves, so Best, Excellent, Good and Book count as one verdict here. The rules
 were adjusted on those same games. When they're refitted without the game being
 graded, the first two rows come out at 82% and 41%, which is the fairer number
-to expect on yours. Those games are all rated under 1,750, and none is recent
+to expect on yours. The Miss rule was widened after that. Refitted the same way it
+finds two thirds of the Misses, and it's freer with them than chess.com: 59 in
+these games against 48. Those games are all rated under 1,750, and none is recent
 enough to have a Tricky move, so that type follows chess.com's description and
 nothing more. chess.com also gives different labels to the same game when its
 own analysis goes deeper.

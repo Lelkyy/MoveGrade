@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MoveGrade",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "A chess coach for lichess and chess.com. Rates each move after you play it and says why. Off in games against people.",
   "permissions": ["storage", "offscreen"],
   "content_security_policy": {

@@ -57,6 +57,14 @@ is("the same try when any answer does", "inaccuracy", grade(GIFT, "Bxh7+", res([
 
 is("a chance given back", "miss", grade(HUNG, "h3", res(["e3g5 e7g5", 420], ["f2f4", 250]), res(["g5e4", -10]), { was: 20 }));
 is("the same loss with no slip before it", "blunder", grade(HUNG, "h3", res(["e3g5 e7g5", 420], ["f2f4", 250]), res(["g5e4", -10]), { was: 420 }));
+is("half a chance given back", "miss", grade(HUNG, "h3", res(["e3g5 e7g5", 420], ["f2f4", 250]), res(["g5e4", -190]), { was: 20 }));
+is("a little of a chance given back", "good", grade(HUNG, "h3", res(["e3g5 e7g5", 420], ["f2f4", 400]), res(["g5e4", -370]), { was: 20 }));
+is("a way back into the game passed over", "miss", grade(HUNG, "h3", res(["e3g5 e7g5", -40], ["f2f4", -200]), res(["g5e4", 220]), { was: -230 }));
+// A rook on d8 nobody protects, there for the taking since before the last move.
+const FREE = "3r3k/6pp/8/6B1/8/8/5PPP/6K1 w - - 0 30";
+const FREED = res(["g5d8 h8g8 d8a5", 520], ["h2h3", 10]);
+is("a piece left standing, however long it was there", "miss", grade(FREE, "h3", FREED, res(["h7h6", -10]), { was: 520 }));
+is("the same loss when nothing could be won", "blunder", grade(Q, "h3", res(["d4e6 f7e6", 420], ["f2f4", 250]), res(["a7a6", -10]), { was: 420 }));
 is("a chance given back and the game with it", "blunder", grade(HUNG, "h3", res(["e3g5 e7g5", 420], ["f2f4", 250]), res(["g5h3", 900]), { was: 20 }));
 const M1 = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1";
 is("checkmate in one passed over", "miss", grade(M1, "h3", res(["a1a8", 0, 1], ["h2h3", 600]), res(["h7h6", -600])));
@@ -77,6 +85,12 @@ c = say(GIFT, "Bxh7+", res(["e1g1", 60], ["a2a3", 40]), res(["g8h7 f3g5", 10], [
 ok("Tricky says what it does and that an answer exists", /offers the bishop on h7/.test(c.text) && /one good answer/.test(c.text), c);
 c = say(HUNG, "h3", res(["e3g5 e7g5 d1d5", 420], ["f2f4", 250]), res(["g5e4", -10]), { was: 20 });
 ok("Miss says whose slip it was, not the answer", /Black's last move gave you a chance/.test(c.text) && !/Bxg5/.test(c.text + c.title), c);
+c = say(HUNG, "h3", res(["e3g5 e7g5", 420], ["f2f4", 250]), res(["g5e4", -190]), { was: 20 });
+ok("a Miss that keeps some of the chance says so", /lets a good part of it go/.test(c.text), c);
+c = say(FREE, "h3", FREED, res(["h7h6", -10]), { was: 520 });
+ok("a Miss with no slip before it doesn't blame the last move", /^There was a way to win material here/.test(c.text) && !/last move/.test(c.text), c);
+c = say(HUNG, "Ne4", res(["e3g5 e7g5", 420], ["f2f4", 250]), res(["d5e4 c2c3 d8c7", 20]), { was: 20 });
+ok("a Miss that also loses something says both", c.theme.startsWith("missed") && /gave you a chance/.test(c.text) && /Black can/.test(c.text), c);
 c = say(HUNG, "Bxg5", res(["e3g5 e7g5", 420], ["f2f4", 250]), res(["e7g5", -420]), { was: 20 });
 ok("Great says how the game turned", /You were level/.test(c.text), c);
 

@@ -228,7 +228,9 @@ function habit(g, fen) {
   return "";
 }
 
-/** A Miss: the opponent slipped and the chance went by. */
+const COSTLY = new Set(["hung", "unguarded", "ignored", "fork", "mated", "tactic"]);
+
+/** A Miss: a chance went by. If the move also loses something, that is said too. */
 function whyMissed(g, fen, you, them) {
   const us = g.move.color, best = g.before.lines[0], reply = g.after.lines[0];
   const line = reply ? { fen: g.move.after, pv: reply.pv } : null;
@@ -237,11 +239,12 @@ function whyMissed(g, fen, you, them) {
   const took = g.move.captured ? VALUE[g.move.captured] : 0;
   const could = sureGain(fen, best.pv, us, g.cpBest - g.cpAfter) - took;
   const slip = `${cap(them === "you" ? "your" : them + "'s")} last move gave ${you ? "you" : side(us)} a chance`;
-  return could >= 1
-    ? { theme: "missedWin", line, text: `${slip} to win ${winnings(could)}, and this lets it go.` }
-    : { theme: "missedChance", line, text: level(g.cpBest) > level(g.cpAfter)
-      ? `${slip}, and this lets it go. ${you ? "You" : side(us)} could have been ${inWords(g.cpBest)}, and ${you ? "you're" : "is"} ${inWords(g.cpAfter)} instead.`
-      : `${slip}, and this lets it go.` };
+  const bad = whyBad(g, fen, you, them), also = COSTLY.has(bad.theme) ? ` ${bad.text}` : "";
+  if (could >= 1) return { theme: "missedWin", line, text: `${g.slip ? slip : "There was a way"} to win ${winnings(could)}${g.slip ? "" : " here"}, and this lets it go.${also}` };
+  const text = `${slip}, and this lets ${g.kept > 0.25 ? "a good part of it" : "it"} go.`;
+  return { theme: "missedChance", line, text: also ? text + also : level(g.cpBest) > level(g.cpAfter)
+    ? `${text} ${you ? "You" : side(us)} could have been ${inWords(g.cpBest)}, and ${you ? "you're" : "is"} ${inWords(g.cpAfter)} instead.`
+    : text };
 }
 
 /** Why a Great move is one: the slip it uses, or that nothing else worked. */

@@ -15,7 +15,7 @@
 
 import { Chess } from "../lib/chess.js";
 import { lookupOpening } from "./book.js";
-import { VALUE, loose, passTurn, tactics } from "./facts.js";
+import { VALUE, loose, passTurn, sureGain, tactics } from "./facts.js";
 
 export const CATEGORIES = {
   brilliant:  { label: "Brilliant",  glyph: "!!" },
@@ -55,9 +55,12 @@ const GREAT = { near: 0.01, stand: 0.42, slip: 0.20, some: 0.10, ahead: 0.10, on
 const BEST = 0.01;
 // Brilliant: a piece is really on offer, and giving it up costs next to nothing.
 const BRILLIANT = { offer: 2, slip: 0.02, stand: 0.42, winning: 0.98 };
-// Miss: the opponent's last move gave a real chance, and this gives it all back
-// without wrecking the position. A missed checkmate counts up to `matein` moves.
-const MISS = { loss: 0.08, gain: 0.09, from: 0.50, back: 0.02, stand: 0.30, matein: 3 };
+// Miss: a chance let go, without wrecking the position. chess.com's two halves:
+// the opponent's last move gave a chance and at least `part` of it goes back, or
+// there was material to win, however long it had been there, and it stays there.
+// A missed checkmate counts up to `matein` moves.
+const MISS = { loss: 0.08, gain: 0.09, part: 0.4, from: 0.35, stand: 0.25, matein: 3 };
+const PASSED = { win: 1, loss: 0.10, from: 0.55, stand: 0.40 };
 // Tricky: the opponent has one good answer; any other is at least an Inaccuracy.
 // A piece given up has to buy something: it may cost this much of its value.
 const TRICKY = { gap: 0.05, price: 0.7, stand: 0.15 };
@@ -162,7 +165,8 @@ function isTricky(fenBefore, move, fenAfter, before, after, rating, recapture) {
  *                  before the opponent's last move, and that move
  *
  * Returns the type as `cat`, expected points lost x100 as `loss`, and the facts
- * the coach talks about: `opening`, `offered`, `trick`, and scores for the mover
+ * the coach talks about: `opening`, `offered`, `trick`, `slip` and `kept` (a Miss
+ * after the opponent's slip, and the share of it kept), and scores for the mover
  * before the opponent's last move (`cpWas`), with the best move (`cpBest`), after
  * the move played (`cpAfter`) and with the next best one (`cpNext`).
  */
@@ -239,7 +243,10 @@ export function classify(before, after, fenBefore, san, ply, more = {}) {
     const trick = isTricky(fenBefore, move, fenAfter, before, after, rating, recapture);
     if (trick) return res("tricky", { trick, offered: trick === "sacrifice" ? offer(fenAfter, move) : null });
   }
-  if (lost >= MISS.loss && gain >= MISS.gain && wBest >= MISS.from && wAfter <= wWas + MISS.back && wAfter >= MISS.stand) return res("miss");
+  if (gain >= MISS.gain && lost >= Math.max(MISS.loss, MISS.part * gain) && wBest >= MISS.from && wAfter >= MISS.stand)
+    return res("miss", { slip: true, kept: 1 - lost / gain });
+  if (lost >= PASSED.loss && wBest >= PASSED.from && wAfter >= PASSED.stand
+    && sureGain(fenBefore, bestLine.pv, move.color, cpBest - cpAfter) - (move.captured ? VALUE[move.captured] : 0) >= PASSED.win) return res("miss");
   if (lost < EXCELLENT) return res("excellent");
   if (lost < GOOD) return res("good");
   if (lost < INACCURACY) return res("inaccuracy");
