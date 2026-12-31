@@ -139,10 +139,11 @@
   setInterval(redraw, 500);
 
   // ---------------------------------------------------------------- context
-  // Coaching during a game against a person is cheating on both sites, so when
-  // a page is unclear these say "no". `playing` marks the reader's own running
-  // game, which also locks every other tab (see below).
-  const PLAYING = { mode: "round", allowed: false, playing: true, reason: "Paused while you play" };
+  // Coaching during a game against a person is cheating on both sites. This
+  // pauses only when the page shows that the reader is in one; finished games,
+  // computer games, games being watched and unclear pages all run. `why` goes in
+  // the window, so a wrong pause can be reported. `playing` also pauses other tabs.
+  const playingBecause = (why) => ({ mode: "round", allowed: false, playing: true, reason: "Paused while you play", why });
   const NOTHING = { mode: "none", allowed: false, reason: "" };
 
   /** A lichess player strip that belongs to a computer, not to a person who named themselves after one. */
@@ -161,7 +162,7 @@
         document.body.classList.contains("playing") ||
         !!round.querySelector(".rcontrols .ricons");
       const vsEngine = [...round.querySelectorAll(".ruser")].some(isComputer);
-      if (playing && !finished && !vsEngine) return PLAYING;
+      if (playing && !finished && !vsEngine) return playingBecause("lichess says you are playing, and the opponent has no Stockfish or BOT label");
       return { mode: finished ? "analysis" : "round", mine: playing && !finished, allowed: true, reason: "", root: round };
     }
     if (analyse) return { mode: "analysis", allowed: true, reason: "", root: analyse.closest("main") || analyse.parentElement || analyse };
@@ -169,6 +170,7 @@
   }
 
   const RESULT_RE = /^\s*(1-0|0-1|½-½|1\/2-1\/2)\s*$/;
+  const seen = (e) => e.getClientRects().length > 0;
 
   function detectChesscom() {
     const path = location.pathname;
@@ -180,26 +182,31 @@
     const list = document.querySelector("wc-move-list, wc-simple-move-list, .move-list, [class*='move-list-component']");
     const root = list || document.querySelector(".board-layout-sidebar, .sidebar-component, #board-layout-sidebar") || document.body;
 
-    const vsComputer = /^\/play\/(computer|coach)\b/.test(path) || /^\/game\/computer\b/.test(path);
-    // Live and daily games alike: anything under /play, /game or /live.
-    const againstPeople = /^\/(play|game|live)\b/.test(path) && !vsComputer;
-    const finished = !!document.querySelector(".game-over-modal-content, .game-result, .game-over-header-component, [class*='game-over']") ||
+    const finished = [...document.querySelectorAll(".game-over-modal-content, .game-result, .game-over-header-component, [class*='game-over']")].some(seen) ||
       !!(list && [...list.querySelectorAll("*")].some((e) => !e.children.length && RESULT_RE.test(e.textContent || "")));
-    if (againstPeople && !finished) {
-      // Resign/draw controls are only rendered for a participant in a running game.
-      const playing = !!document.querySelector(
-        ".resign-button-component, button[aria-label='Resign'], [data-cy='resign'], .live-game-buttons-component, .game-controls-component .resign"
-      );
-      return playing ? PLAYING : { mode: "round", allowed: false, reason: "Paused until this game ends" };
-    }
+    // A visible Resign button means the reader is in a running game. Bots have
+    // one too, so the address must also be one where people meet.
+    const resign = [...document.querySelectorAll(".resign-button-component, button[aria-label='Resign'], [data-cy='resign']")].some(seen);
+    const people = path.match(/^\/(play\/online|live|game\/live|game\/daily|game\/\d+)\b/);
+    if (people && resign && !finished) return playingBecause(`the address is ${people[0].replace(/\d+$/, "…")} and there is a Resign button`);
+    const vsComputer = /^\/(play|game)\/(computer|coach)\b/.test(path);
     return { mode: vsComputer && !finished ? "round" : "analysis", mine: vsComputer && !finished, allowed: true, reason: "", root };
   }
 
   // A game in one tab locks the coach in all of them, so an analysis board in a
   // second tab is no way around it. The entry expires in case a tab crashes.
-  const LIVE_KEY = "live:" + Math.random().toString(36).slice(2);
-  const LIVE_FOR = 3 * 60 * 1000;
-  let liveSaid = 0;
+  // The tab keeps one entry across reloads, so it can clear its own.
+  const LIVE_KEY = (() => {
+    const fresh = "live:" + Math.random().toString(36).slice(2);
+    try {
+      const had = sessionStorage.getItem("movegrade");
+      if (had) return had;
+      sessionStorage.setItem("movegrade", fresh);
+    } catch { /* storage blocked: a fresh key works, it just expires instead */ }
+    return fresh;
+  })();
+  const LIVE_FOR = 90 * 1000;
+  let liveSaid = 1; // so the first "not playing" clears what a reload left behind
   let liveTabs = {};
   chrome.storage.local.get(null, (all) => {
     for (const k in all) if (k.startsWith("live:")) liveTabs[k] = all[k];
@@ -223,7 +230,7 @@
   function detectContext() {
     const ctx = detectSite();
     sayLive(!!ctx.playing);
-    if (ctx.allowed && liveElsewhere()) return { mode: ctx.mode, allowed: false, reason: "Paused: you have a game open in another tab" };
+    if (ctx.allowed && liveElsewhere()) return { mode: ctx.mode, allowed: false, reason: "Paused: you have a game open in another tab", why: "another chess tab has a running game against a person" };
     return ctx;
   }
 
@@ -377,7 +384,7 @@
     try { if (ctx.allowed) moves = scrapeMoves(ctx); } catch (e) { console.warn("[MoveGrade] scrape failed", e); }
     const board = findBoard();
     const flipped = !!(board && board.flipped);
-    const payload = JSON.stringify({ mode: ctx.mode, mine: !!ctx.mine, allowed: ctx.allowed, reason: ctx.reason, ...moves, flipped });
+    const payload = JSON.stringify({ mode: ctx.mode, mine: !!ctx.mine, allowed: ctx.allowed, reason: ctx.reason, why: ctx.why, ...moves, flipped });
     if (payload === lastPayload) return;
     lastPayload = payload;
     post({ type: "movegrade:moves", ...JSON.parse(payload) });

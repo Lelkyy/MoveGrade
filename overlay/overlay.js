@@ -141,7 +141,7 @@ let here = -1;            // the ply the site's board is showing
 let selected = -1;        // a ply picked in this window (-1 = follow the site)
 let mode = { name: "comment" };
 let mine = false; // the reader is playing this game against a computer
-let paused = "", unreadable = false, flipped = false, heard = false;
+let paused = "", pausedWhy = "", unreadable = false, flipped = false, heard = false;
 let generation = 0;
 let asking = 0;
 let progress = "";
@@ -327,7 +327,9 @@ function view() {
     details: [engineError.msg, ...engineError.checks],
     actions: [{ text: "Try again", primary: true, run: () => { startEngine(); render(); run(); } }],
   });
-  if (paused) return say(paused, "I don't help during games against people. When this one ends, we can go through it together.");
+  if (paused) return say(paused, "I don't help during games against people. When this one ends, we can go through it together.", {
+    details: pausedWhy ? [`Paused because ${pausedWhy}.`] : null, detailsName: "Not playing a person?",
+  });
   if (unreadable) return say("I can't follow this game", "It may have started from a custom position. I can only coach games from the normal starting position.");
   if (!heard || !sans.length || i < 0) return say(engine.ready ? "Ready when you are" : "Starting the engine",
     "Play a move against the computer, or step through a finished game. I'll tell you how good each move was, and why.");
@@ -504,7 +506,7 @@ function renderExtra(v) {
   box.replaceChildren();
   if (v.details) {
     const d = document.createElement("details"), s = document.createElement("summary"), ul = document.createElement("ul");
-    s.textContent = "Details";
+    s.textContent = v.detailsName || "Details";
     for (const line of v.details) { const li = document.createElement("li"); li.textContent = line; ul.append(li); }
     d.append(s, ul);
     box.append(d);
@@ -632,6 +634,7 @@ window.addEventListener("message", (ev) => {
   heard = true;
   mine = !!d.mine;
   paused = d.allowed ? "" : d.reason || "Paused";
+  pausedWhy = d.why || "";
   flipped = !!d.flipped;
   const shown = d.sans || [];
   const was = here, oldLength = sans.length;

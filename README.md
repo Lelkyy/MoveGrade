@@ -22,11 +22,11 @@ computer, and lichess games or chess.com events you're only watching.
 
 ## Fair play
 
-The coach is off during games against people, including daily games, because
-engine help there is cheating on both sites. While you have such a game open,
-every other tab is locked too. Puzzles and lessons are left alone. It can't see
-other browsers or devices, or a daily game you've closed, so don't use it to
-study a game that's still going.
+The coach pauses while you're in a game against a person, because engine help
+there is cheating on both sites. Your other chess tabs pause too. Everything
+else runs: computer games, finished games, analysis, and games you're watching.
+If it pauses when it shouldn't, open "Not playing a person?" in the window; it
+says which sign it went by. It can't see other browsers or devices.
 
 ## Install
 
