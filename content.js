@@ -327,6 +327,38 @@
     return { sans: sans.slice(0, cut), full: sans };
   }
 
+  /**
+   * Both players' ratings as the page shows them, { w, b }, null where it shows
+   * none. What a mistake costs depends on them.
+   */
+  function scrapeRatings(flipped) {
+    const out = { w: null, b: null };
+    const number = (e) => {
+      const n = +((e.textContent || "").match(/\b\d{3,4}\b/) || [])[0];
+      return n >= 100 && n <= 3600 ? n : null;
+    };
+    if (SITE === "lichess") {
+      for (const [c, name] of [["w", "white"], ["b", "black"]]) {
+        const e = document.querySelector(`.game__meta .player.color-${name}, .game__meta .player.${name}`);
+        // "Anna (1734)" on an analysis page; the name itself may hold digits
+        const n = e && +((e.textContent || "").match(/\((\d{3,4})\??\)/) || [])[1];
+        if (n) out[c] = n;
+      }
+    }
+    const board = findBoard();
+    const box = board && board.el.getBoundingClientRect();
+    if (!box || box.width < 50) return out;
+    const sel = SITE === "lichess" ? ".ruser rating" : "[data-cy='user-tagline-rating'], .user-tagline-rating, [class*='cc-user-rating']";
+    for (const e of document.querySelectorAll(sel)) {
+      const at = e.getBoundingClientRect(), n = at.width && number(e);
+      if (!n) continue;
+      const bottom = at.top + at.height / 2 > box.top + box.height / 2;
+      const c = bottom === flipped ? "b" : "w";
+      if (!out[c]) out[c] = n;
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------------- overlay
   function mountFrame() {
     if (frame) return frame;
@@ -403,7 +435,7 @@
     try { if (ctx.allowed) moves = scrapeMoves(ctx); } catch (e) { console.warn("[MoveGrade] scrape failed", e); }
     const board = findBoard();
     const flipped = !!(board && board.flipped);
-    const payload = JSON.stringify({ mode: ctx.mode, mine: !!ctx.mine, ended, allowed: ctx.allowed, reason: ctx.reason, why: ctx.why, ...moves, flipped });
+    const payload = JSON.stringify({ mode: ctx.mode, mine: !!ctx.mine, ended, allowed: ctx.allowed, reason: ctx.reason, why: ctx.why, ...moves, flipped, ratings: ctx.allowed ? scrapeRatings(flipped) : {} });
     if (payload === lastPayload) return;
     lastPayload = payload;
     post({ type: "movegrade:moves", ...JSON.parse(payload) });

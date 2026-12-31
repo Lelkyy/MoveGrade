@@ -5,9 +5,9 @@
 import { Chess } from "../lib/chess.js";
 import { Engine } from "./engine.js";
 import { RemoteEngine } from "./remote-engine.js";
-import { classify, CATEGORIES, fmtEval, lineToCp, winPct } from "./classify.js";
+import { classify, CATEGORIES, DEFAULT_RATING, fmtEval, lineToCp, winPct } from "./classify.js";
 import { lookupOpening } from "./book.js";
-import { comment, hints, playLine, idea, review, accuracy, standing, speakable, isBad } from "./coach.js";
+import { comment, hints, playLine, idea, review, accuracy, counts, keyMoves, story, standing, speakable, isBad } from "./coach.js";
 import { PATHS, QUALITY, svg, drawMark } from "./icons.js";
 import { Board } from "./board.js";
 
@@ -30,7 +30,7 @@ for (const b of document.querySelectorAll("[data-icon]")) b.append(svg(PATHS[b.d
 // ----------------------------------------------------------------- settings
 const settings = {
   thinkMs: 1000, backfill: true, showBoard: false, pieceSet: "cburnett", boardTheme: "green",
-  theme: "auto", side: "auto", size: "40", folded: false,
+  theme: "auto", side: "auto", rating: "", size: "40", folded: false,
 };
 let site = { dark: matchMedia("(prefers-color-scheme: dark)").matches, w: 0, h: 0 };
 
@@ -41,9 +41,11 @@ function applySettings() {
   $("thinkVal").textContent = (settings.thinkMs / 1000).toFixed(1) + " s";
   for (const k of ["pieceSet", "boardTheme", "theme", "side", "size"]) $(k).value = settings[k];
   for (const k of ["backfill", "showBoard"]) $(k).checked = settings[k];
+  $("rating").value = settings.rating;
   root.dataset.board = settings.boardTheme;
   root.dataset.theme = settings.theme === "auto" ? (site.dark ? "dark" : "light") : settings.theme;
   // Never taller or wider than the page: the board gives way first.
+  if (site.h) root.style.setProperty("--most", Math.max(240, site.h - 150) + "px");
   const fit = site.h ? Math.min((site.h - 330) / 8, (site.w - 64) / 8) : 99;
   root.style.setProperty("--sq", Math.max(30, Math.floor(Math.min(+settings.size, fit))) + "px");
   $("panel").classList.toggle("folded", settings.folded);
@@ -67,6 +69,11 @@ $("think").addEventListener("input", (e) => save("thinkMs", +e.target.value));
 $("think").addEventListener("change", () => run());
 for (const k of ["pieceSet", "boardTheme", "theme", "side", "size"]) $(k).addEventListener("change", (e) => save(k, e.target.value));
 for (const k of ["backfill", "showBoard"]) $(k).addEventListener("change", (e) => { save(k, e.target.checked); if (k === "backfill") run(); });
+$("rating").addEventListener("change", (e) => {
+  const n = Math.round(+e.target.value);
+  save("rating", n >= 100 && n <= 3500 ? String(n) : "");
+  regrade();
+});
 $("fold").addEventListener("click", () => save("folded", !settings.folded));
 $("close").addEventListener("click", () => tell({ type: "movegrade:hide" }));
 
@@ -108,7 +115,8 @@ function reportSize() {
 new ResizeObserver(reportSize).observe($("panel"));
 
 // ----------------------------------------------------------------- engine
-let engine, engineError = null;
+let engine, helper = null, engineError = null;
+let startHelper = () => {};
 function startEngine() {
   engineError = null;
   const opts = {
@@ -117,7 +125,17 @@ function startEngine() {
     // ?nonnue runs the classical evaluation (for hosts that do not ship the 40 MB net)
     nnue: !/[?&]nonnue\b/.test(location.search),
   };
-  engine = isExt ? new RemoteEngine(opts) : new Engine(assetUrl("engine/stockfish-nnue-16-single.js"), opts);
+  const make = (o) => (isExt ? new RemoteEngine(o) : new Engine(assetUrl("engine/stockfish-nnue-16-single.js"), o));
+  engine = make(opts);
+  // A second line to the engines, for checking the rest of the game faster. If
+  // it fails the first one does all the work.
+  helper = null;
+  startHelper = () => {
+    if (helper || (navigator.hardwareConcurrency || 2) < 4) return;
+    const h = make({ ...opts, onError: () => { if (helper === h) helper = null; } });
+    h.readyPromise.catch(() => {});
+    helper = h;
+  };
   engine.readyPromise.then(render, () => {});
 }
 
@@ -148,14 +166,25 @@ let progress = "";
 let reviewed = false; // the review has opened by itself for this game
 const evalCache = new Map(); // fen -> analysis result
 
+let ratings = { w: null, b: null }; // read from the page
+let touring = false;  // going through the key moves after a review
 const QUICK_MS = 150;
+const LINE_PLIES = 6; // a shorter engine line gets looked up further
+const TAIL_MS = 150;
 const BACKFILL_MS = 400;
+// A verdict that praises or blames gets this long before it is shown. Measured
+// against chess.com's own labels, 0.4 s got 37% of the marked moves right and
+// this 45%; searching the plain moves longer as well added nothing.
+const VERDICT_MS = 2000;
+const verdictMs = () => Math.max(VERDICT_MS, settings.thinkMs);
+const needsLook = (cat) => isBad(cat) || cat === "brilliant" || cat === "great" || cat === "tricky";
 // Against a computer the reply lands a second later. The feedback is about your
 // move, so it stays on that one until you make another.
 const follow = () => (mine && here > 0 && mover(here) !== me() ? here - 1 : here);
 const cur = () => (selected >= 0 ? selected : follow());
 const me = () => (settings.side === "auto" ? (flipped ? "b" : "w") : settings.side);
 const mover = (i) => (i % 2 ? "b" : "w");
+const ratingOf = (c) => (c === me() && +settings.rating) || ratings[c] || DEFAULT_RATING;
 const label = (i) => `${Math.floor(i / 2) + 1}${i % 2 ? "…" : "."} ${sans[i]}`;
 const lastMove = (i) => (i > 0 ? playedMove(i - 1) : null);
 function playedMove(i) {
@@ -179,7 +208,18 @@ function rebuild(next) {
 }
 
 /** Analyse `fen` for at least `ms`; cached results count. Null when superseded. */
-async function analyseFen(fen, gen, ms) {
+/** The engine often answers from memory and spells out only a move or two of its
+ *  line. The coach needs to see how it goes on, so this asks from where it stopped. */
+async function spellOut(fen, line, eng) {
+  for (let n = 0; n < 2 && line.pv.length < LINE_PLIES; n++) {
+    const last = playLine(fen, line.pv, line.pv.length).at(-1);
+    if (!last || new Chess(last.fen).isGameOver()) return;
+    const more = await eng.analyse(last.fen, TAIL_MS);
+    if (!more || !more.lines.length || more.stopped) return;
+    line.pv = [...line.pv, ...more.lines[0].pv];
+  }
+}
+async function analyseFen(fen, gen, ms, eng = engine) {
   for (let tries = 0; tries < 4; tries++) {
     const cached = evalCache.get(fen);
     if (cached && (cached.terminal || cached.ms >= ms)) return cached;
@@ -188,10 +228,11 @@ async function analyseFen(fen, gen, ms) {
       evalCache.set(fen, r);
       return r;
     }
-    try { await engine.readyPromise; } catch { return null; }
+    try { await eng.readyPromise; } catch { return null; }
     if (gen !== generation) return null;
-    const r = await engine.analyse(fen, ms);
+    const r = await eng.analyse(fen, ms);
     if (r && r.lines.length && !r.stopped) {
+      if (ms > QUICK_MS) await spellOut(fen, r.lines[0], eng);
       evalCache.set(fen, r);
       return r;
     }
@@ -200,8 +241,34 @@ async function analyseFen(fen, gen, ms) {
   return null;
 }
 
-function buildGrade(i, before, after, provisional, ms) {
-  return { ...classify(before, after, fens[i], sans[i], i), before, after, san: sans[i], ply: i, provisional, ms };
+function buildGrade(i, before, after, prev, provisional, ms) {
+  const g = classify(before, after, fens[i], sans[i], i, { rating: ratingOf(mover(i)), prev, last: lastMove(i) });
+  return { ...g, before, after, san: sans[i], ply: i, provisional, ms };
+}
+
+/** What every position of the game gets before any verdict. */
+const firstMs = () => Math.min(BACKFILL_MS, settings.thinkMs);
+
+/** Grade move `i` from the searches already done, if they are all there. A verdict
+ *  that has been given stays, even when a neighbour's search goes deeper later. */
+function settle(i, again = false) {
+  if (i < 0 || i >= sans.length) return false;
+  if (!again && grades[i] && !grades[i].provisional) return true;
+  const [prev, before, after] = [i - 1, i, i + 1].map((k) => (k < 0 ? null : evalCache.get(fens[k])));
+  if (!before || !after || (i && !prev)) return false;
+  const ms = Math.min(...[prev, before, after].map((a) => (!a || a.terminal ? Infinity : a.ms)));
+  const g = buildGrade(i, before, after, prev, false, ms);
+  g.provisional = ms < firstMs() || (ms < verdictMs() && needsLook(g.cat));
+  grades[i] = g;
+  if (i === here || i === follow()) postGrade();
+  return true;
+}
+
+/** Another rating changes what a move costs, so every grade is worked out again. */
+function regrade() {
+  grades.forEach((g, i) => { if (g && !g.fromBook) settle(i, true); });
+  render();
+  run();
 }
 
 /** Theory needs no search, so a book move is named at once. */
@@ -212,25 +279,63 @@ function bookGrade(i) {
     cpBest: 0, cpAfter: 0, isEngineBest: false, opening: lookupOpening(fens[i + 1]), provisional: true, fromBook: true, ms: 0 };
 }
 
-async function gradePly(i, gen, ms, live) {
+async function gradePly(i, gen) {
   const have = grades[i];
-  if (have && !have.provisional && have.ms >= ms) return;
+  if (have && !have.provisional) return;
   const put = (g) => { grades[i] = g; if (i === here || i === follow()) postGrade(); render(); };
-  if (live && !have) {
+  if (!have) {
     const b = bookGrade(i);
     if (b) put(b);
     // A quick look first, so the board's badge does not keep anyone waiting.
-    if (ms > QUICK_MS) {
-      const b0 = await analyseFen(fens[i], gen, QUICK_MS);
-      const a0 = b0 && await analyseFen(fens[i + 1], gen, QUICK_MS);
-      if (gen !== generation) return;
-      if (a0) put(buildGrade(i, b0, a0, true, QUICK_MS));
-    }
+    const b0 = await analyseFen(fens[i], gen, QUICK_MS);
+    const a0 = b0 && await analyseFen(fens[i + 1], gen, QUICK_MS);
+    if (gen !== generation) return;
+    const quick = a0 && buildGrade(i, b0, a0, null, true, QUICK_MS);
+    if (quick && !(b && quick.cat === "book")) put(quick); // a book move keeps its words
   }
-  const before = await analyseFen(fens[i], gen, ms);
-  const after = before && await analyseFen(fens[i + 1], gen, ms);
-  if (!after || gen !== generation) return;
-  put(buildGrade(i, before, after, false, ms));
+  // A move that already looks remarkable goes straight to the long search.
+  const steps = grades[i] && needsLook(grades[i].cat) ? [verdictMs()] : [settings.thinkMs, verdictMs()];
+  for (const ms of steps) {
+    for (const k of [i, i + 1, i - 1]) {
+      if (k >= 0 && !(await analyseFen(fens[k], gen, ms))) return;
+      if (gen !== generation) return;
+    }
+    settle(i);
+    render();
+    if (!grades[i].provisional) return;
+  }
+}
+
+/** Search the positions numbered in `list`, two at a time where possible. */
+async function searchAll(list, ms, gen) {
+  const have = (k) => { const a = evalCache.get(fens[k]); return a && (a.terminal || a.ms >= ms); };
+  const todo = list.filter((k) => !have(k));
+  sans.forEach((_, i) => { if (!grades[i] || grades[i].provisional) settle(i); });
+  if (todo.length > 2) startHelper();
+  let next = 0;
+  const lane = async (eng) => {
+    while (eng && next < todo.length && gen === generation) {
+      const k = todo[next++];
+      const r = await analyseFen(fens[k], gen, ms, eng);
+      if (gen !== generation) return;
+      if (!r) { if (eng !== engine) { todo.push(k); return; } continue; }
+      for (const i of [k - 1, k, k + 1]) settle(i);
+      const left = grades.filter((g) => g && !g.provisional).length;
+      progress = `Checked ${left} of ${sans.length} moves`;
+      if (mode.name === "review") render(); else renderGame();
+    }
+  };
+  await Promise.all([lane(engine), lane(helper)]);
+  if (next < todo.length) await lane(engine); // what a failed helper left behind
+}
+
+/** Every move once, quickly; then a proper look at the ones worth talking about. */
+async function checkGame(gen) {
+  const near = fens.map((_, k) => k).sort((a, b) => Math.abs(a - here - 1) - Math.abs(b - here - 1));
+  await searchAll(near, firstMs(), gen);
+  if (gen !== generation) return;
+  const again = near.filter((k) => [k - 1, k, k + 1].some((i) => grades[i] && grades[i].provisional));
+  await searchAll(again, verdictMs(), gen);
 }
 
 /** Grade the move being looked at, then the rest of the game. */
@@ -238,25 +343,19 @@ async function run() {
   const gen = ++generation;
   progress = "";
   if (paused || unreadable || !sans.length) return render();
-  if (cur() >= 0) await gradePly(cur(), gen, settings.thinkMs, true);
+  if (cur() >= 0) await gradePly(cur(), gen);
   if (gen !== generation) return;
   // The reply too: its position is the "before" of your next move.
-  if (here >= 0 && here !== cur()) await gradePly(here, gen, settings.thinkMs, true);
-  if (gen !== generation || !(settings.backfill || mode.name === "review")) return;
-  const todo = [];
-  for (let i = here; i >= 0; i--) todo.push(i);
-  for (let i = here + 1; i < sans.length; i++) todo.push(i);
-  for (const i of todo) {
-    if (gen !== generation) return;
-    if (grades[i] && !grades[i].provisional) continue;
-    const done = grades.filter((g) => g && !g.provisional).length;
-    progress = `Checking move ${done + 1} of ${sans.length}`;
-    renderGame();
-    await gradePly(i, gen, Math.min(BACKFILL_MS, settings.thinkMs), false);
-  }
+  if (here >= 0 && here !== cur()) await gradePly(here, gen);
+  if (gen !== generation) return;
+  if (settings.backfill || mode.name === "review") await checkGame(gen);
   if (gen !== generation) return;
   progress = "";
   render();
+  // While you think about your move, the engine looks at the same position and
+  // the one before it, so the verdict on whatever you play needs one search.
+  if (mine && mover(sans.length) === me())
+    for (const f of fens.slice(-2).reverse()) if (!(await analyseFen(f, gen, verdictMs()))) return;
 }
 
 /** Search positions for the reader, ahead of the background checking. */
@@ -300,7 +399,8 @@ function tried(m) {
   t.tried = { move: m, g: null };
   t.shown = null;
   ask([t.fen, m.after], (before, after) => {
-    const g = { ...classify(before, after, t.fen, m.san, t.i), before, after, san: m.san };
+    const g = { ...classify(before, after, t.fen, m.san, t.i,
+      { rating: ratingOf(m.color), prev: t.i > 0 ? evalCache.get(fens[t.i - 1]) : null, last: lastMove(t.i) }), before, after, san: m.san };
     t.tried = { move: m, g, c: comment(g, t.fen, m.color, lastMove(t.i)) };
     if (g.cat === "mate") t.tried.c.text = "That ends the game.";
   });
@@ -311,7 +411,8 @@ function startLine(title, fen, pv, prev) {
   if (moves.length) setMode({ name: "line", title, fen, moves, step: 0, prev });
 }
 
-function goTo(i) {
+function goTo(i, tour = false) {
+  touring = tour;
   selected = i === follow() ? -1 : i;
   mode = { name: "comment" };
   render();
@@ -350,16 +451,23 @@ function commentView(i, base) {
   if (!g || (g.provisional && !g.fromBook)) return say(`Looking at ${sans[i]}`, "", { board: base, meta: true, quiet: true });
   const c = comment(g, fens[i], me(), lastMove(i));
   const actions = [];
-  const better = () => startLine("The better move", fens[i], g.before.lines[0].pv, mode);
-  if (c.bad && myMove) {
-    actions.push({ text: "Try again", primary: true, run: () => startTry(i, `You played ${sans[i]}. What's better?`) });
-    if (c.line) actions.push({ text: "See why", run: () => startLine(`What happens after ${sans[i]}`, c.line.fen, c.line.pv, mode) });
-    actions.push({ text: "Better move", run: better });
-  } else if (g.cat === "good" && myMove && !g.isEngineBest) {
-    actions.push({ text: "Better move", run: better });
+  const best = { text: c.theme === "missedMate" ? "Show the checkmate" : "Best move",
+    run: () => startLine(c.theme === "missedMate" ? "The checkmate" : "The best move", fens[i], g.before.lines[0].pv, mode) };
+  if (c.bad) {
+    if (myMove) actions.push({ text: "Retry", primary: true, run: () => startTry(i, `You played ${sans[i]}. What's better?`) });
+    if (c.line) actions.push({ text: c.show, run: () => startLine(`What happens after ${sans[i]}`, c.line.fen, c.line.pv, mode) });
+    actions.push(best);
+  } else if (["good", "tricky", "excellent"].includes(g.cat) && !g.isEngineBest && g.loss > 0) {
+    actions.push(best);
   }
-  if (over) actions.push({ text: "Review game", primary: !actions.length, run: startReview });
-  return say(c.title, c.text, { mark: g.cat, board: { ...base, cat: g.cat }, actions, meta: true });
+  if (touring) {
+    const next = keyMoves(grades).find((k) => k > i);
+    actions.push(next === undefined ? { text: "Back to the review", primary: !actions.length, run: startReview }
+      : { text: "Next key move", primary: !actions.length, run: () => goTo(next, true) });
+  }
+  if (over && !touring) actions.push({ text: "Review game", primary: !actions.length, run: startReview });
+  // The site's board stays where it is, so the small one shows the key moves.
+  return say(c.title, c.text, { mark: g.cat, board: { ...base, cat: g.cat }, open: touring, actions, meta: true });
 }
 
 function hintView() {
@@ -416,23 +524,21 @@ function lineView() {
 
 function startReview() {
   selected = -1;
+  touring = false;
   setMode({ name: "review" });
   if (!settings.backfill) run();
 }
 
 function reviewView() {
-  const r = review(grades, fens, me());
-  const done = grades.filter((g) => g && !g.provisional).length;
-  const mine = accuracy(grades, me()), theirs = accuracy(grades, me() === "w" ? "b" : "w");
-  let text = mine === null ? "" : `Your accuracy was ${mine}%.` + (theirs === null ? "" : ` ${sideName(me() === "w" ? "b" : "w")}'s was ${theirs}%.`);
-  const actions = [];
-  if (done < sans.length) text = `I'm going through your moves, ${done} of ${sans.length} so far.`;
-  else if (r.worst) {
-    text += ` Your costliest move was ${label(r.worst.ply)}. ${r.worst.c.text}`;
-    actions.push({ text: "Try it again", primary: true, run: () => { goTo(r.worst.ply); startTry(r.worst.ply, `You played ${sans[r.worst.ply]}. What's better?`); } });
-  } else text += " I didn't find a move worth correcting.";
-  return say(`Your game as ${sideName(me())}`, text, {
-    review: done < sans.length ? null : r, actions: [...actions, { text: "Back", run: back }], board: null,
+  const done = grades.filter((g) => g && !g.provisional).length, foe = me() === "w" ? "b" : "w";
+  const title = `Your game as ${sideName(me())}`, leave = { text: "Back", run: back };
+  if (done < sans.length) return say(title, `I'm going through the moves, ${done} of ${sans.length} so far.`, { actions: [leave] });
+  const r = review(grades, fens, me()), key = keyMoves(grades);
+  const table = { me: accuracy(grades, me()), foe: accuracy(grades, foe), foeName: sideName(foe),
+    rows: counts(grades).map((c) => ({ cat: c.cat, me: c[me()], foe: c[foe] })) };
+  const actions = key.length ? [{ text: "Go through the key moves", primary: true, run: () => goTo(key[0], true) }] : [];
+  return say(title, story(grades, me(), label) + (r.worst ? "" : " I didn't find a move of yours worth correcting."), {
+    review: { ...r, table }, actions: [...actions, leave], board: null,
   });
 }
 
@@ -504,7 +610,7 @@ function render() {
 
 let extraKey = "";
 function renderExtra(v) {
-  const key = v.review ? JSON.stringify([v.review.moments.map((m) => [m.ply, m.c.text]), v.review.themes.slice(0, 1)]) : (v.details || []).join("\n");
+  const key = v.review ? JSON.stringify([v.review.table, v.review.moments.map((m) => [m.ply, m.c.text]), v.review.themes.slice(0, 1)]) : (v.details || []).join("\n");
   if (key === extraKey) return;
   extraKey = key;
   const box = $("extra");
@@ -517,7 +623,8 @@ function renderExtra(v) {
     box.append(d);
   }
   if (!v.review) return;
-  const { moments, themes } = v.review;
+  const { moments, themes, table } = v.review;
+  box.append(reviewTable(table));
   if (moments.length) {
     const ul = document.createElement("ul");
     ul.className = "moments";
@@ -543,9 +650,31 @@ function renderExtra(v) {
     box.append(p);
   }
 }
+/** Accuracy and how many moves of each type, side by side. */
+function reviewTable({ me: mineAcc, foe: foeAcc, foeName, rows }) {
+  const t = document.createElement("table");
+  const add = (parent, cells, head) => {
+    const tr = parent.insertRow();
+    cells.forEach((c, n) => {
+      const el = document.createElement(head || !n ? "th" : "td");
+      if (head || !n) el.scope = head ? "col" : "row";
+      el.append(...[].concat(c));
+      tr.append(el);
+    });
+  };
+  add(t.createTHead(), ["", "You", foeName], true);
+  const body = t.createTBody(), pct = (n) => (n === null ? "" : n + "%");
+  add(body, ["Accuracy", pct(mineAcc), pct(foeAcc)]);
+  for (const r of rows) {
+    const mark = document.createElement("span");
+    drawMark(mark, r.cat);
+    add(body, [[mark, CATEGORIES[r.cat].label], String(r.me), String(r.foe)]);
+  }
+  return t;
+}
 const themeName = (k) => ({ hung: "Left a piece to be taken", unguarded: "Moved a defender away", ignored: "Missed a piece in danger",
   fork: "Allowed a double attack", mated: "Allowed a checkmate", missedMate: "Missed a checkmate", missedWin: "Missed a chance to win material",
-  tactic: "Lost material by force", position: "Gave up some ground" }[k] || "");
+  missedChance: "Let their mistake go", tactic: "Lost material by force", position: "Gave up some ground" }[k] || "");
 
 function renderMeta(v, i) {
   const g = grades[i], show = !!v.meta && g;
@@ -592,7 +721,7 @@ function renderGame() {
   plotKey = key;
   let prev = H / 2;
   const pts = sans.map((_, k) => { const v = y(k); if (v !== null) prev = v; return [x(k), prev]; });
-  const dots = sans.map((_, k) => grades[k] && !grades[k].provisional && isBad(grades[k].cat) && mover(k) === me()
+  const dots = sans.map((_, k) => grades[k] && !grades[k].provisional && needsLook(grades[k].cat) && mover(k) === me()
     ? `<circle fill="${QUALITY[grades[k].cat].color}" cx="${pts[k][0].toFixed(1)}" cy="${Math.min(H - 5, Math.max(5, pts[k][1])).toFixed(1)}" r="4.5"/>` : "").join("");
   const now = i < 0 ? "" : `<line class="now" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}"/>`;
   // Numbers and fixed class names only; nothing from the page reaches this markup.
@@ -640,6 +769,9 @@ window.addEventListener("message", (ev) => {
   mine = !!d.mine;
   paused = d.allowed ? "" : d.reason || "Paused";
   pausedWhy = d.why || "";
+  const said = d.ratings || {}, before = JSON.stringify(ratings);
+  ratings = { w: +said.w || null, b: +said.b || null };
+  $("rating").placeholder = ratings[d.flipped ? "b" : "w"] ? `${ratings[d.flipped ? "b" : "w"]}, from the page` : `${DEFAULT_RATING} assumed`;
   flipped = !!d.flipped;
   const shown = d.sans || [];
   const was = here, oldLength = sans.length;
@@ -648,9 +780,10 @@ window.addEventListener("message", (ev) => {
   unreadable = keep < 0;
   if (unreadable) { sans = []; fens = fens.slice(0, 1); grades = []; }
   here = Math.min(shown.length, sans.length) - 1;
-  if (paused || unreadable) { selected = -1; mode = { name: "comment" }; }
+  if (paused || unreadable) { selected = -1; touring = false; mode = { name: "comment" }; }
   else if (here !== was || keep < oldLength) {
     selected = -1;
+    touring = false;
     // Someone in the middle of an exercise should not lose it to a reply.
     const busy = ["try", "line", "review"].includes(mode.name) || (mode.name === "hint" && mode.prev.name === "try");
     if (!busy || keep < Math.min(oldLength, was + 1)) mode = { name: "comment" };
@@ -665,6 +798,7 @@ window.addEventListener("message", (ev) => {
     selected = -1;
     mode = { name: "review" };
   }
+  if (JSON.stringify(ratings) !== before) grades.forEach((g, i) => { if (g && !g.fromBook) settle(i, true); });
   postGrade();
   render();
   run();

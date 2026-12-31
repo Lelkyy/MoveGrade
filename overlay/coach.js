@@ -11,9 +11,10 @@
 
 import { Chess } from "../lib/chess.js";
 import { lineToCp, winPct } from "./classify.js";
+import { NAME, VALUE, play, pieces, playLine, exchange, loose, lineGain, forcedGain, sureGain, tactics } from "./facts.js";
 
-export const NAME = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
-export const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+export { NAME, VALUE, playLine, passTurn, exchange, loose, lineGain, forcedGain, tactics } from "./facts.js";
+
 const BAD = new Set(["inaccuracy", "mistake", "miss", "blunder"]);
 export const isBad = (cat) => BAD.has(cat);
 
@@ -24,166 +25,7 @@ const list = (a) => (a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " a
 const isMate = (line) => line && line.mate !== null && line.mate !== undefined;
 const points = (n) => (n === 1 ? "a pawn" : `${n} points of material`);
 
-function play(chess, uci) {
-  try { return chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); } catch { return null; }
-}
-
-/** Play a line of UCI moves; stops at the first one that does not fit. */
-export function playLine(fen, pv, max = 10) {
-  const chess = new Chess(fen);
-  const out = [];
-  for (const uci of (pv || []).slice(0, max)) {
-    const m = play(chess, uci);
-    if (!m) break;
-    out.push({ ...m, fen: chess.fen() });
-  }
-  return out;
-}
-
-/** Pieces of `color` on the board, king included. */
-function pieces(chess, color) {
-  return chess.board().flat().filter((p) => p && p.color === color);
-}
-
-/** The same position with the other side to move, or null if that is illegal. */
-export function passTurn(fen) {
-  const chess = new Chess(fen);
-  if (chess.isCheck() || chess.isGameOver()) return null;
-  const f = fen.split(" ");
-  f[1] = other(f[1]);
-  f[3] = "-";
-  try { return new Chess(f.join(" ")).fen(); } catch { return null; }
-}
-
-/**
- * What the side to move nets by starting an exchange on `sq`, in pawns.
- * Uses legal moves, so pinned defenders and queues behind a rook count right.
- */
-export function exchange(chess, sq) {
-  const takes = chess.moves({ verbose: true }).filter((m) => m.to === sq && m.captured);
-  if (!takes.length) return 0;
-  takes.sort((a, b) => VALUE[a.piece] - VALUE[b.piece] || (a.piece === "k") - (b.piece === "k"));
-  const m = chess.move({ from: takes[0].from, to: sq, promotion: takes[0].promotion });
-  const net = VALUE[m.captured] - exchange(chess, sq);
-  chess.undo();
-  return Math.max(0, net);
-}
-
-/** Pieces of `color` the other side could win right now by a plain exchange. */
-export function loose(fen, color) {
-  const chess = new Chess(fen);
-  let c = chess;
-  if (chess.turn() === color) {
-    const f = passTurn(fen);
-    if (!f) return [];
-    c = new Chess(f);
-  }
-  return pieces(c, color)
-    .filter((p) => p.type !== "k")
-    .map((p) => ({ ...p, net: exchange(c, p.square) }))
-    .filter((p) => p.net > 0)
-    .sort((a, b) => b.net - a.net);
-}
-
-/**
- * Material `color` is up at each quiet point of a line, compared with its
- * start. A quiet point is one where the next move is not a capture, so half an
- * exchange never counts as a gain.
- */
-function quietPoints(fen, pv, color, max) {
-  const moves = playLine(fen, pv, max);
-  let net = 0;
-  const quiet = [];
-  moves.forEach((m, i) => {
-    const s = m.color === color ? 1 : -1;
-    if (m.captured) net += s * VALUE[m.captured];
-    if (m.promotion) net += s * (VALUE[m.promotion] - 1);
-    const next = moves[i + 1];
-    if (next ? !next.captured && !next.promotion : !m.captured) quiet.push(net);
-  });
-  return quiet;
-}
-
-/** What the exchange starting now wins, if it is still won later in the line. */
-export function lineGain(fen, pv, color, max = 10) {
-  const q = quietPoints(fen, pv, color, max);
-  return q.length ? Math.min(q[0], q.at(-1)) : 0;
-}
-
-/** What the line wins within a few moves, even if it starts quietly (a fork). */
-export function forcedGain(fen, pv, color, max = 7) {
-  return quietPoints(fen, pv, color, max).at(-1) || 0;
-}
-
-const DIRS = {
-  b: [[1, 1], [1, -1], [-1, 1], [-1, -1]],
-  r: [[1, 0], [-1, 0], [0, 1], [0, -1]],
-};
-DIRS.q = [...DIRS.b, ...DIRS.r];
-
-function ray(chess, from, [df, dr]) {
-  const hit = [];
-  let f = from.charCodeAt(0) + df, r = +from[1] + dr;
-  while (f >= 97 && f <= 104 && r >= 1 && r <= 8 && hit.length < 2) {
-    const p = chess.get(String.fromCharCode(f) + r);
-    if (p) hit.push({ ...p, square: String.fromCharCode(f) + r });
-    f += df; r += dr;
-  }
-  return hit;
-}
-
 const at = (p) => `${NAME[p.type]} on ${p.square}`;
-
-/** Tactics the move `m` creates, checked on the board after it. */
-export function tactics(fenBefore, m) {
-  const after = new Chess(fenBefore);
-  if (!play(after, m.from + m.to + (m.promotion || ""))) return {};
-  const us = m.color, them = other(us);
-  const type = m.promotion || m.piece;
-  const out = {};
-  if (after.isCheckmate()) return { mate: true };
-  // A piece that can simply be taken is not attacking anything for long.
-  const safe = exchange(after, m.to) === 0;
-  const enemy = pieces(after, them);
-
-  if (safe) {
-    const hit = enemy.filter((p) => after.attackers(p.square, us).includes(m.to)).filter((p) =>
-      p.type === "k" || VALUE[p.type] > VALUE[type] || !after.attackers(p.square, them).length);
-    if (hit.length >= 2 && hit.some((p) => p.type !== "p")) {
-      hit.sort((a, b) => (b.type === "k") - (a.type === "k") || VALUE[b.type] - VALUE[a.type]);
-      out.fork = hit.slice(0, 3);
-    }
-    for (const d of DIRS[type] || []) {
-      const [x, y] = ray(after, m.to, d);
-      if (!x || !y || x.color !== them || y.color !== them) continue;
-      if (x.type !== "k" && x.type !== "p" && (y.type === "k" || VALUE[y.type] > Math.max(VALUE[x.type], VALUE[type]))) out.pin = { front: x, back: y };
-      else if ((x.type === "k" || VALUE[x.type] > VALUE[type]) && VALUE[y.type] >= 3 && y.type !== "k" &&
-               (x.type === "k" || VALUE[x.type] > VALUE[y.type])) out.skewer = { front: x, back: y };
-    }
-  }
-  if (after.isCheck()) {
-    const k = enemy.find((p) => p.type === "k");
-    const from = after.attackers(k.square, us);
-    out.check = true;
-    if (from.length > 1) out.doubleCheck = true;
-    else if (from[0] !== m.to) out.discoveredCheck = true;
-  }
-  if (!out.discoveredCheck) {
-    const before = new Chess(fenBefore);
-    for (const p of enemy) {
-      if (VALUE[p.type] < 5) continue;
-      const fresh = after.attackers(p.square, us).filter((s) => s !== m.to && !before.attackers(p.square, us).includes(s));
-      const by = fresh.map((s) => after.get(s)).find((a) => VALUE[a.type] < VALUE[p.type]);
-      if (by) out.discovered = { by, target: p };
-    }
-  }
-  const [near] = enemy
-    .filter((p) => p.type !== "k" && after.attackers(p.square, us).includes(m.to))
-    .filter((p) => VALUE[p.type] > VALUE[type] || !after.attackers(p.square, them).length)
-    .sort((a, b) => VALUE[b.type] - VALUE[a.type]);
-  if (safe && near) out.attacks = near;
-  return out;
-}
 
 function phase(chess) {
   const heavy = (c) => pieces(chess, c).reduce((s, p) => s + (p.type === "p" ? 0 : VALUE[p.type]), 0);
@@ -220,7 +62,9 @@ export function idea(fen, uci, pv, last) {
   // A capture wins something only if the exchange on that square does too;
   // otherwise it is a trade or a sacrifice, however well the line goes later.
   const net = m.captured ? VALUE[m.captured] - exchange(chess, m.to) : 0;
-  if (m.captured && gain >= 1 && net >= 1) return r("win",
+  // Nothing is won if they can take as much back somewhere else.
+  const back = m.captured && !t.check ? (loose(chess.fen(), us)[0] || { net: 0 }).net : 0;
+  if (m.captured && gain >= 1 && net >= 1 && net - back >= 1) return r("win",
     net >= VALUE[m.captured] && gain >= VALUE[m.captured] ? `wins the ${NAME[m.captured]} on ${m.to}` : `wins ${points(Math.min(net, gain))}`,
     "You can win material. Look at your captures.");
   if (m.captured && net < 0) return r("sacrifice", `gives up the ${NAME[m.piece]} for the ${NAME[m.captured]} on ${m.to}`,
@@ -239,7 +83,7 @@ export function idea(fen, uci, pv, last) {
     const still = new Set(loose(chess.fen(), us).map((p) => p.square));
     const moved = danger.find((p) => p.square === m.from);
     if (moved && !still.has(m.to)) return r("save", `gets the ${NAME[moved.type]} away from danger`, "One of your pieces is in danger.");
-    const held = danger.find((p) => p.square !== m.from && !still.has(p.square));
+    const held = danger.find((p) => p.square !== m.from && !still.has(p.square) && chess.get(p.square)?.type === p.type);
     if (held) return r("save", `protects the ${at(held)}`, "One of your pieces is in danger.");
   }
   if (wasCheck) return r("escape", "gets out of check", "You're in check. Which way out costs you least?");
@@ -280,13 +124,18 @@ export function standing(line, whiteToMove, over) {
     const w = (line.mate > 0) === whiteToMove;
     return `${w ? "White" : "Black"} can force checkmate`;
   }
-  const w = winPct(lineToCp(line) * (whiteToMove ? 1 : -1));
-  const lead = Math.abs(w - 50), who = w > 50 ? "White" : "Black";
-  if (lead < 6) return "About level";
-  if (lead < 16) return `${who} is a little better`;
-  if (lead < 32) return `${who} is better`;
-  return `${who} is winning`;
+  const cp = lineToCp(line) * (whiteToMove ? 1 : -1), n = level(cp);
+  if (n === 3) return "About level";
+  const who = n > 3 ? "White" : "Black";
+  return `${who} is ${["", "a little better", "better", "winning"][Math.abs(n - 3)]}`;
 }
+
+/** 0 losing, 3 level, 6 winning. Every word about who stands better uses this. */
+function level(cp) {
+  const lead = winPct(cp) - 50, n = [6, 16, 32].filter((x) => Math.abs(lead) >= x).length;
+  return 3 + Math.sign(lead) * n;
+}
+const inWords = (cp) => ["losing", "worse", "a little worse", "level", "a little better", "better", "winning"][level(cp)];
 
 export const THEMES = {
   hung: { name: "Leaving a piece where it can be taken", tip: "Before you let go of a piece, look at what can take it on its new square." },
@@ -295,16 +144,26 @@ export const THEMES = {
   fork: { name: "Walking into a double attack", tip: "Watch for squares where one of their pieces could hit two of yours." },
   mated: { name: "Letting them checkmate", tip: "Check their checks first, before you plan anything else." },
   missedMate: { name: "Missing a checkmate", tip: "When their king is exposed, look at every check." },
+  missedChance: { name: "Letting a mistake of theirs go", tip: "When their move surprises you, stop and ask what it stopped protecting." },
   missedWin: { name: "Missing a chance to win material", tip: "Look at checks, then captures, before anything else." },
   tactic: { name: "Losing material by force", tip: "Play their best reply in your head before you move." },
   position: { name: "Small positional slips", tip: "When nothing is forced, improve your worst-placed piece." },
 };
 
 const TITLES = {
-  brilliant: "is brilliant", great: "is the only good move", best: "is the best move", excellent: "is excellent",
-  good: "is a good move", book: "is a known opening move", forced: "was the only legal move",
-  inaccuracy: "isn't quite right", mistake: "is a mistake", miss: "lets a win slip", blunder: "is a blunder",
+  brilliant: "is brilliant", great: "is a great move", tricky: "is a tricky move", best: "is the best move",
+  excellent: "is excellent", good: "is a good move", book: "is a book move", forced: "was the only legal move",
+  inaccuracy: "is an inaccuracy", mistake: "is a mistake", miss: "is a miss", blunder: "is a blunder",
 };
+
+/** What the button that plays the punishing line shows. */
+const SHOWS = { hung: "Show the lost piece", unguarded: "Show the lost piece", ignored: "Show the lost piece",
+  fork: "Show the fork", mated: "Show the checkmate" };
+
+// Far-off checkmates are the engine's business; the count would mean nothing.
+const forcedMate = (n) => (n > 5 ? "a long forced checkmate" : `a forced checkmate in ${n} moves`);
+/** How much a line wins. Which pawns go in a long line is anyone's guess, so only one pawn is counted. */
+const winnings = (n) => (n === 1 ? "a pawn" : "material");
 
 /** Why a bad move is bad: { theme, text, line } where `line` can be stepped through. */
 function whyBad(g, fen, you, them) {
@@ -315,16 +174,17 @@ function whyBad(g, fen, you, them) {
   const your = you ? "your" : `${side(us)}'s`;
 
   if (reply && isMate(reply) && reply.mate > 0) return { theme: "mated", line,
-    text: reply.mate === 1 ? `It lets ${them} checkmate on the next move.` : `It lets ${them} force checkmate in ${reply.mate} moves.` };
+    text: reply.mate === 1 ? `It lets ${them} checkmate on the next move.` : `It gives ${them} ${forcedMate(reply.mate)}.` };
   if (isMate(best) && best.mate > 0) return { theme: "missedMate", line: null,
-    text: best.mate === 1 ? `There was a checkmate in one here.` : `There was a forced checkmate here, in ${best.mate} moves.` };
+    text: best.mate === 1 ? "There was a checkmate in one here." : `There was ${forcedMate(best.mate)} here.` };
 
   // What they win back is counted against what this move took on the way in.
   const took = g.move.captured ? VALUE[g.move.captured] : 0;
   const gross = reply ? lineGain(fenAfter, reply.pv, foe) : 0;
+  const swing = g.cpBest - g.cpAfter;
   const loss = Math.max(gross, reply ? forcedGain(fenAfter, reply.pv, foe) : 0) - took;
-  const could = best ? forcedGain(fen, best.pv, us) : 0;
-  if (reply && loss >= 1 && loss + could >= 1) {
+  const could = best ? sureGain(fen, best.pv, us, swing) : 0;
+  if (reply && loss >= 1) {
     const [r] = playLine(fenAfter, reply.pv, 1);
     const t = tactics(fenAfter, r);
     if (r.captured && gross >= VALUE[r.captured] && exchange(new Chess(fenAfter), r.to) - took >= 1) {
@@ -340,16 +200,18 @@ function whyBad(g, fen, you, them) {
       return { theme: "hung", line, text: `${cap(them)} can now win ${your} ${what}.` };
     }
     if (t.fork) return { theme: "fork", line, text: `${cap(them)} can play ${r.san}, which attacks the ${list(t.fork.map(at))} at the same time.` };
-    return { theme: "tactic", line, text: `${cap(them)} can play ${r.san} and come out ${points(loss)} ahead.` };
+    const sure = sureGain(fenAfter, reply.pv, foe, swing) - took;
+    if (sure >= 1) return { theme: "tactic", line, text: `${cap(them)} can play ${r.san} and win ${winnings(sure)}.` };
   }
   // Only the reason if the move left the mover standing; a move that also loses
   // the game is not explained by the pawn it missed.
-  if (could - took >= 1 && winPct(g.cpAfter) >= 40) return { theme: "missedWin", line, text: `There was a way to win ${points(could - took)} here.` };
+  if (could - took >= 1 && winPct(g.cpAfter) >= 40) return { theme: "missedWin", line, text: `There was a way to win ${winnings(could - took)} here.` };
 
   const was = standing(best, us === "w"), now = standing(reply, foe === "w", reply ? null : "draw");
-  const text = was && now && was !== now
-    ? `Before this move: ${was[0].toLowerCase() + was.slice(1)}. After it: ${now[0].toLowerCase() + now.slice(1)}.`.replace(/: (white|black)/g, (_, c) => ": " + cap(c))
-    : `It gives away part of ${your} advantage.`.replace(/part of .* advantage/, "a little ground");
+  const small = (t) => (/^(White|Black)/.test(t) ? t : t[0].toLowerCase() + t.slice(1));
+  const [answer] = reply ? playLine(fenAfter, reply.pv, 1) : [];
+  const text = (answer ? `${cap(them === "you" ? "your" : them + "'s")} best answer is ${answer.san}. ` : "") + (was && now && was !== now
+    ? `Before this move: ${small(was)}. After it: ${small(now)}.` : "It gives away a little ground.");
   return { theme: "position", line, text: text + habit(g, fen) };
 }
 
@@ -366,11 +228,47 @@ function habit(g, fen) {
   return "";
 }
 
+/** A Miss: the opponent slipped and the chance went by. */
+function whyMissed(g, fen, you, them) {
+  const us = g.move.color, best = g.before.lines[0], reply = g.after.lines[0];
+  const line = reply ? { fen: g.move.after, pv: reply.pv } : null;
+  if (isMate(best) && best.mate > 0) return { theme: "missedMate", line: null,
+    text: best.mate === 1 ? "There was a checkmate in one here." : `There was ${forcedMate(best.mate)} here.` };
+  const took = g.move.captured ? VALUE[g.move.captured] : 0;
+  const could = sureGain(fen, best.pv, us, g.cpBest - g.cpAfter) - took;
+  const slip = `${cap(them === "you" ? "your" : them + "'s")} last move gave ${you ? "you" : side(us)} a chance`;
+  return could >= 1
+    ? { theme: "missedWin", line, text: `${slip} to win ${winnings(could)}, and this lets it go.` }
+    : { theme: "missedChance", line, text: level(g.cpBest) > level(g.cpAfter)
+      ? `${slip}, and this lets it go. ${you ? "You" : side(us)} could have been ${inWords(g.cpBest)}, and ${you ? "you're" : "is"} ${inWords(g.cpAfter)} instead.`
+      : `${slip}, and this lets it go.` };
+}
+
+/** Why a Great move is one: the slip it uses, or that nothing else worked. */
+function whyGreat(g, you, them) {
+  const parts = [], who = you ? "You were" : `${side(g.move.color)} was`;
+  if (g.cpWas !== null && level(g.cpAfter) > level(g.cpWas) + 1)
+    parts.push(`${who} ${inWords(g.cpWas)}, and ${them === "you" ? "your" : them + "'s"} last move gave a way to be ${inWords(g.cpAfter)}.`);
+  const ahead = g.cpNext === null ? 0 : winPct(g.cpAfter) - winPct(g.cpNext);
+  if (ahead >= 25) parts.push("Every other move is much worse.");
+  else if (ahead >= 10) parts.push("Every other move is clearly worse.");
+  else if (!parts.length) parts.push(`It makes the most of ${them === "you" ? "your" : them + "'s"} last move.`);
+  return parts.join(" ");
+}
+
+/** What happens when an offered piece is taken, if the engine would take it. */
+function ifTaken(g, them) {
+  const reply = g.after.lines[0];
+  if (!reply || !g.offered || reply.pv[0].slice(2, 4) !== g.offered.square) return "";
+  const [take, answer] = playLine(g.move.after, reply.pv, 2);
+  return take && take.captured && answer ? ` After ${take.san}, ${them === "you" ? "they have" : "you have"} ${answer.san}.` : "";
+}
+
 /**
  * The coach's comment on a graded move.
  * `me` is the colour the reader plays; `last` is the move before this one.
  * A bad move of the reader's never gives the answer away, so that
- * "Try again" is still worth pressing.
+ * "Retry" is still worth pressing.
  */
 export function comment(g, fen, me, last) {
   const m = g.move;
@@ -379,20 +277,28 @@ export function comment(g, fen, me, last) {
   const them = you ? side(other(m.color)) : "you";
   const who = you ? g.san : `${side(m.color)}'s ${g.san}`;
   if (g.cat === "mate") return { title: "Checkmate", text: you ? "That's the game. Well played." : `${side(m.color)} wins. Let's look at where it turned.`, theme: null };
-  const title = `${who} ${TITLES[g.cat] || "played"}`;
+  // Best covers moves the engine can hardly tell from its own; only its own is "the" best.
+  const title = `${who} ${g.cat === "best" && !g.isEngineBest ? "is among the best moves" : TITLES[g.cat] || "played"}`;
   const uci = m.from + m.to + (m.promotion || "");
 
   if (isBad(g.cat)) {
-    const why = whyBad(g, fen, you, them);
-    return { title, bad: true, ...why, text: why.text };
+    const why = g.cat === "miss" ? whyMissed(g, fen, you, them) : whyBad(g, fen, you, them);
+    return { title, bad: true, show: why.line ? SHOWS[why.theme] || "See why" : null, ...why };
   }
   const pv = [uci, ...((g.after.lines[0] || {}).pv || [])];
   const it = idea(fen, uci, g.fromBook ? null : pv, last);
   let text = it && it.does ? `It ${it.does}.` : "";
-  if (g.cat === "brilliant") text = `It gives up material, and it works. ${text}`;
-  else if (g.cat === "great") text = `${text} Every other move is clearly worse.`;
-  else if (g.cat === "forced") text = "There was no choice here.";
-  else if (!text) text = { book: "Players have used this for years.", good: "There was something slightly better, but this is fine." }[g.cat] || "It gives nothing away.";
+  const has = them === "you" ? "You have" : `${them} has`;
+  if (g.cat === "brilliant") {
+    const clear = g.isEngineBest && g.cpNext !== null && winPct(g.cpBest) - winPct(g.cpNext) >= 5;
+    text = `It leaves the ${at(g.offered)} for ${them} to take, and ${clear ? "it's still the best move" : "it works"}.${ifTaken(g, them)}`;
+  } else if (g.cat === "great") text = `${text} ${whyGreat(g, you, them)}`;
+  else if (g.cat === "tricky") {
+    const what = { sacrifice: g.offered && `It offers the ${at(g.offered)}.`, mate: "It threatens checkmate.", fork: text }[g.trick];
+    text = `${what || text} ${has} one good answer, and anything else is worse. It isn't the engine's first choice.`;
+  } else if (g.cat === "forced") text = "There was no choice here.";
+  else if (g.cat === "good") text = `${text} The engine slightly prefers another move.`;
+  else if (!text) text = { book: "Players have used this for years.", excellent: "It's nearly as good as the best move." }[g.cat] || "It gives nothing away.";
   return { title, text: text.trim(), theme: null, line: null };
 }
 
@@ -417,12 +323,22 @@ export function hints(fen, a, last) {
   ];
 }
 
-/** Average accuracy of one side, from lichess's published per-move formula. */
+/**
+ * Accuracy of one side, 0 to 100. chess.com keeps its formula private. This one
+ * was fitted to the accuracy scores its public API gives for reviewed games;
+ * README.md says how close it gets. Half of it is the plain average over the
+ * moves and half the harmonic one, which lets a few terrible moves count.
+ */
+const ACC = { slope: 0.004, decay: 8.6, floor: 17 };
 export function accuracy(grades, color) {
   const mine = grades.filter((g) => g && g.move && g.move.color === color && !g.provisional);
   if (!mine.length) return null;
-  const one = (g) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * g.loss) - 3.1669));
-  return Math.round(mine.reduce((s, g) => s + one(g), 0) / mine.length);
+  const chance = (cp) => 1 / (1 + Math.exp(-ACC.slope * cp));
+  const each = mine.map((g) => (g.isEngineBest || g.cpBest === undefined ? 100
+    : 100 * Math.exp(-ACC.decay * Math.max(0, chance(g.cpBest) - chance(g.cpAfter)))));
+  const mean = each.reduce((s, v) => s + v, 0) / each.length;
+  const harmonic = each.length / each.reduce((s, v) => s + 1 / Math.max(ACC.floor, v), 0);
+  return Math.round((mean + harmonic) / 2);
 }
 
 /** The reader's costliest moves and the habits behind them. */
@@ -439,6 +355,56 @@ export function review(grades, fens, me) {
     .sort((a, b) => (a[0] === "position") - (b[0] === "position") || b[1] - a[1]).map(([key, n]) => ({ key, n, ...THEMES[key] }));
   bad.sort((a, b) => b.g.loss - a.g.loss);
   return { worst: bad[0], moments: bad.slice(0, 5).sort((a, b) => a.ply - b.ply), themes, total: bad.length };
+}
+
+/** How many moves of each type each side played, in chess.com's order. */
+export function counts(grades) {
+  const order = ["brilliant", "great", "tricky", "book", "best", "excellent", "good", "forced", "inaccuracy", "mistake", "miss", "blunder"];
+  const n = {};
+  for (const g of grades) {
+    if (!g || !g.move || g.provisional) continue;
+    // A checkmating move is the best move there is; it needs no row of its own.
+    const cat = g.cat === "mate" ? "best" : g.cat;
+    (n[cat] = n[cat] || { w: 0, b: 0 })[g.move.color]++;
+  }
+  return order.filter((c) => n[c]).map((cat) => ({ cat, ...n[cat] }));
+}
+
+const KEY = new Set(["brilliant", "great", "tricky", "miss", "mistake", "blunder"]);
+/** The moves worth stopping at: the last book move, then whatever changed the game. */
+export function keyMoves(grades) {
+  let book = -1;
+  grades.forEach((g, i) => { if (g && g.cat === "book" && i === book + 1) book = i; });
+  return grades.map((_, i) => i).filter((i) => i === book || (grades[i] && KEY.has(grades[i].cat)));
+}
+
+/**
+ * A sentence or two on how the game went for `me`, from the winning chances
+ * after every move. `name(i)` writes move number i.
+ */
+export function story(grades, me, name) {
+  if (grades.length < 10 || grades.some((g) => !g || !g.move)) return "";
+  const w = grades.map((g) => {
+    const mover = g.cat === "mate" ? 100 : winPct(g.cpAfter);
+    return g.move.color === me ? mover : 100 - mover;
+  });
+  const end = w.at(-1), high = Math.max(...w), low = Math.min(...w);
+  // The move after which `holds` was true for the rest of the game.
+  const from = (holds) => name(w.findLastIndex((v) => !holds(v)) + 1);
+
+  if (end >= 75) {
+    if (low < 25) return `You were losing, and turned it around. You were ahead for good after ${from((v) => v > 50)}.`;
+    if (low >= 40) return `You were never in trouble, and took over after ${from((v) => v >= 65)}.`;
+    return `It went back and forth. You were ahead for good after ${from((v) => v > 50)}.`;
+  }
+  if (end <= 25) {
+    if (high > 75) return `You were winning, and it slipped away. You were behind for good after ${from((v) => v < 50)}.`;
+    if (high <= 60) return `You fell behind after ${from((v) => v <= 35)} and didn't get back into it.`;
+    return `It went back and forth. You were behind for good after ${from((v) => v < 50)}.`;
+  }
+  if (high > 75) return "You had a winning position at one point, but the last position is still open.";
+  if (low < 25) return "You were losing at one point, and got back into it.";
+  return high <= 65 && low >= 35 ? "It stayed close from start to finish." : "Neither side ever got to a winning position.";
 }
 
 /** "Nxe5+" as a person would say it, for reading aloud. */

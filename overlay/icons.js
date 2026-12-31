@@ -24,6 +24,7 @@ const THUMB = "M4.800 11h3v7.600h-3zM9 11.100l3-6.300c1.700 0 2.600 1.200 2.300 
 export const QUALITY = {
   brilliant:  { color: "#26c2a3", fill: bang(8.6) + bang(15.4) },
   great:      { color: "#749bbf", fill: bang(12) },
+  tricky:     { color: "#a56fd0", fill: bang(7.700) + dot(15.800, 17.2, 1.6), line: hook(15.800, 2.8), width: 2.5 },
   best:       { color: "#81b64c", fill: PATHS.star, scale: 0.66 },
   excellent:  { color: "#81b64c", fill: THUMB, scale: 0.9 },
   good:       { color: "#95b776", fill: PATHS.check, scale: 0.68 },
