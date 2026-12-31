@@ -59,22 +59,28 @@ A separate program checked these sentences on 24 games the grading wasn't set on
 read about was there. Of 215 claims about winning material, forced checkmate or
 a move being the only good one, 213 held up under a second, longer search.
 Softer wording, such as which answer is best, can change when the engine thinks
-longer.
+longer. That was with the engine of version 0.9. With the new one, full-size
+Stockfish 18 checked 418 claims on the labelled games and disagreed with five. One
+of those was right after all when it got more time, and another was about a game
+that was lost either way.
 
 ## How grading works
 
 A move is judged by the expected points it loses, from 0 to 1, where 0.5 is an
-even position. That idea and these limits are chess.com's, from
+even position. That idea and the first column of limits are chess.com's, from
 [its help page](https://support.chess.com/en/articles/8572705-how-are-moves-classified-what-is-a-blunder-or-brilliant-etc):
 
-| Type       | Expected points lost |
-|------------|------|
-| Best       | none, or the engine's own move (here: up to 0.01) |
-| Excellent  | up to 0.02 |
-| Good       | up to 0.05 |
-| Inaccuracy | up to 0.10 |
-| Mistake    | up to 0.20 |
-| Blunder    | more |
+| Type       | Expected points lost | here |
+|------------|------|------|
+| Best       | none | the engine's own move, or up to 0.01 |
+| Excellent  | up to 0.02 | 0.02 |
+| Good       | up to 0.05 | 0.04 |
+| Inaccuracy | up to 0.10 | 0.08 |
+| Mistake    | up to 0.20 | 0.23 |
+| Blunder    | more | more |
+
+The limits differ because chess.com doesn't publish how it turns a score into
+expected points. On the curve used here, its labels change at these values.
 
 chess.com describes the other types in words. The second column is how
 MoveGrade reads those words:
@@ -93,28 +99,30 @@ from the page. If it can't find yours it assumes 1000; you can set it yourself.
 
 ### How close it is to chess.com
 
-chess.com keeps its code private, so the numbers in the second table are ours.
-They were chosen and tested on 16 public games (1,264 moves) exported from
-chess.com with its own labels in the file:
+chess.com keeps its code private, so the numbers under "here" and in the second
+table are ours. They were chosen and tested on 16 public games exported from
+chess.com with its own labels in the file. One of those exports stops marking
+moves after move 15, even a move that throws away a won game, so it's left out
+below. The other 15 have 1,211 moves:
 
-|                                     | 0.8 rules | now |
+|                                     | 0.9 | now |
 |-------------------------------------|------|------|
-| same verdict, all moves             | 79% | 85% |
-| same verdict, moves that either side marks | 31% | 47% |
-| Misses found                        | 8% | 73% |
-| Blunders found                      | 76% | 86% |
-| Brilliants found                    | 0 of 3 | 3 of 3, and 1 more |
+| same verdict, all moves             | 85.5% | 87.0% |
+| same verdict, moves that either side marks | 48% | 54% |
+| Mistakes found                      | 49% | 68% |
+| Misses found                        | 72% | 72% |
+| Blunders found                      | 85% | 78% |
+| Brilliants found                    | 3 of 3, and 1 more | 3 of 3, and 2 more |
+| time for a verdict                  | 5 s | 0.8 s |
 
-Both columns use the same search time. chess.com's export doesn't mark plain
-moves, so Best, Excellent, Good and Book count as one verdict here. The rules
-were adjusted on those same games. When they're refitted without the game being
-graded, the first two rows come out at 82% and 41%, which is the fairer number
-to expect on yours. The Miss rule was widened after that. Refitted the same way it
-finds two thirds of the Misses, and it's freer with them than chess.com: 59 in
-these games against 48. Those games are all rated under 1,750, and none is recent
-enough to have a Tricky move, so that type follows chess.com's description and
-nothing more. chess.com also gives different labels to the same game when its
-own analysis goes deeper.
+With the incomplete game counted, the first two rows are 86% and 52%.
+chess.com's export doesn't mark plain moves, so Best, Excellent, Good and Book
+count as one verdict here. The limits were adjusted on those same games. Refitted
+without the game being graded, they give 86.6% and 54%. The rules for Great and
+Miss were set earlier and weren't part of that refit, so expect a little less on
+your own games. Those games are all rated under 1,750, and none has a Tricky
+move, so that type follows chess.com's description and nothing more. chess.com
+also gives different labels to the same game when its own analysis goes deeper.
 
 Accuracy was fitted to 380 scores that chess.com's public API gives for players
 rated 100 to 3500. On games left out of the fit it lands 4.8 points away on
@@ -122,12 +130,16 @@ average, and within 5 points for 62% of them.
 
 ### Thinking time
 
-Every move first gets a quick look (0.4 s when a whole game is checked, 1 s for
-the move you just played). A move that's about to be praised or blamed gets 2 s
-before the verdict is shown: with 0.4 s only 37% of the marked moves agreed with
-chess.com, with 2 s 45% did, and searching plain moves longer added almost nothing.
-Once given, a verdict doesn't change. A game with 63 moves took 37 seconds on
-the laptop this was built on.
+Every position gets 0.4 s, up to four of them at once, and the icon shows up
+sooner from a 0.1 s look. Longer didn't bring the verdicts closer to chess.com's:
+at 1 s they agreed no better. You can still raise it in the settings. Once given,
+a verdict doesn't change. A game with 67 moves took 7 seconds on the laptop this
+was built on, and 53 before version 0.10.
+
+The engine is the small build of Stockfish 19 (2 MB). After 0.4 s its scores are
+about as close to full-size Stockfish 18 and 19 as those of the 40 MB Stockfish
+16 used before were after 2 s. Version 19 counts centipawns higher than older
+ones, so `overlay/engine.js` scales its scores back.
 
 A move that reaches a named position is graded from the book *before the engine
 is asked anything*, so 1.e4 never spends a moment labelled an inaccuracy while a
@@ -196,7 +208,7 @@ tools/check-grades.mjs checks every move type on made-up positions
 tools/check-coach.mjs  checks the coach's words on known positions
 tools/check-book.mjs   book coverage and grading checks
 tools/eco/             ECO tables from lichess-org/chess-openings (CC0)
-engine/                stockfish-nnue-16-single.{js,wasm} + NNUE net (40 MB)
+engine/                stockfish-19-lite-single.{js,wasm}, net included (2 MB)
 lib/chess.js           chess.js 1.4 (SAN parsing, legality, attackers)
 pieces/<set>/          SVG piece sets (see pieces/LICENSES.md)
 ```
@@ -213,7 +225,7 @@ window.postMessage({ type: "movegrade:moves", mode: "analysis", allowed: true, r
 
 ## Credits
 
-Stockfish (GPL-3.0) via stockfish.js, chess.js (BSD-2-Clause). See the LICENSE
+Stockfish 19 (GPL-3.0) via [stockfish.js 19.0.2](https://github.com/nmrugg/stockfish.js), chess.js (BSD-2-Clause). See the LICENSE
 files in `engine/` and `lib/`. The typeface is Atkinson Hyperlegible Next (OFL-1.1, `overlay/fonts/`). Opening names from
 [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0-1.0).
 

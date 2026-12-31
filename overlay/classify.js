@@ -6,6 +6,7 @@
 //   https://support.chess.com/en/articles/8584089 (Game Review)
 //   - a move is judged by the expected points it loses, 0 to 1:
 //       Excellent up to 0.02, Good 0.05, Inaccuracy 0.10, Mistake 0.20, then Blunder
+//     (measured with its own curve; ours, below, needs slightly different limits)
 //   - expected points depend on the engine's score AND the player's rating
 //   - what Brilliant, Great, Tricky and Miss mean, in sentences without numbers
 //
@@ -36,8 +37,9 @@ export const CATEGORIES = {
 
 export const DEFAULT_RATING = 1000;
 
-// Expected points lost, from chess.com's table.
-const EXCELLENT = 0.02, GOOD = 0.05, INACCURACY = 0.10, MISTAKE = 0.20;
+// Expected points lost. chess.com's table says 0.02, 0.05, 0.10 and 0.20 on a
+// curve it doesn't publish; on ours, its labels fall apart best at these.
+const EXCELLENT = 0.02, GOOD = 0.04, INACCURACY = 0.08, MISTAKE = 0.23;
 
 // How steeply a centipawn turns into winning chances, by rating. A pawn up
 // means less when neither side will hold on to it.

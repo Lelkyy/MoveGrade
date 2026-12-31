@@ -16,11 +16,19 @@
 // promise you can actually keep: every move gets the same wall clock, and the
 // engine spends it going as deep as that position allows.
 
+export const ENGINE_FILES = ["stockfish-19-lite-single.js", "stockfish-19-lite-single.wasm"];
+// Positions searched side by side: half the processor's cores, four at most.
+export const LANES = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 2) / 2)));
+
+// Stockfish 19 counts centipawns higher than the versions before it. Against two
+// full-size Stockfish 18 and 19 searches of 200 positions, this brings its scores
+// back to the scale the grading rules and the wording were made for.
+const CP_SCALE = 0.86;
+
 export class Engine {
-  constructor(workerUrl, { onError, onLog, nnue = true } = {}) {
+  constructor(workerUrl, { onError, onLog } = {}) {
     this.onError = onError || (() => {});
     this.onLog = onLog || (() => {});
-    this.nnue = nnue;
     this.ready = false;
     this.readyPromise = new Promise((res, rej) => { this._resolveReady = res; this._rejectReady = rej; });
     this.current = null;
@@ -38,7 +46,7 @@ export class Engine {
     this.worker.onmessageerror = () => this._fail("worker message error");
     this.send("uci");
     this._startupTimer = setTimeout(() => {
-      if (!this.ready) this._fail("engine did not answer 'uci' within 30s (wasm/NNUE failed to load?)");
+      if (!this.ready) this._fail("engine did not answer 'uci' within 30s (wasm failed to load?)");
     }, 30000);
   }
 
@@ -76,9 +84,6 @@ export class Engine {
     if (line === "uciok") {
       this.send("setoption name MultiPV value 2");
       this.send("setoption name Hash value 32");
-      // The single-threaded build ships with NNUE off; turning it on makes the
-      // engine fetch the net file (next to the script) before answering isready.
-      if (this.nnue) this.send("setoption name Use NNUE value true");
       this.send("isready");
       this.pendingIsready.push(() => {
         this.ready = true;
@@ -107,7 +112,7 @@ export class Engine {
         if (cur.maxDepthSeen > 0 && cur.onProgress) cur.onProgress(this._snapshot(cur));
         cur.maxDepthSeen = depth;
       }
-      cur.lines[multipv - 1] = { multipv, depth, cp: cpM ? +cpM[1] : null, mate: mateM ? +mateM[1] : null, pv };
+      cur.lines[multipv - 1] = { multipv, depth, cp: cpM ? Math.round(+cpM[1] * CP_SCALE) : null, mate: mateM ? +mateM[1] : null, pv };
     } else if (line.startsWith("bestmove")) {
       const bm = line.split(/\s+/)[1];
       const result = this._snapshot(cur);

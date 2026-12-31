@@ -3,7 +3,7 @@
 // hints exist only inside "Try again", on a move already made.
 
 import { Chess } from "../lib/chess.js";
-import { Engine } from "./engine.js";
+import { Engine, ENGINE_FILES, LANES } from "./engine.js";
 import { RemoteEngine } from "./remote-engine.js";
 import { classify, CATEGORIES, DEFAULT_RATING, fmtEval, lineToCp, winPct } from "./classify.js";
 import { lookupOpening } from "./book.js";
@@ -29,7 +29,7 @@ for (const b of document.querySelectorAll("[data-icon]")) b.append(svg(PATHS[b.d
 
 // ----------------------------------------------------------------- settings
 const settings = {
-  thinkMs: 1000, backfill: true, showBoard: false, pieceSet: "cburnett", boardTheme: "green",
+  thinkMs: 400, backfill: true, showBoard: false, pieceSet: "cburnett", boardTheme: "green",
   theme: "auto", side: "auto", rating: "", size: "40", folded: false,
 };
 let site = { dark: matchMedia("(prefers-color-scheme: dark)").matches, w: 0, h: 0 };
@@ -115,26 +115,27 @@ function reportSize() {
 new ResizeObserver(reportSize).observe($("panel"));
 
 // ----------------------------------------------------------------- engine
-let engine, helper = null, engineError = null;
-let startHelper = () => {};
+let engine, engineError = null;
+// More lines to the engines, to search several positions at once. They open when
+// first needed; if one fails, the first engine does its share.
+let helpers = [], addHelper = () => {};
+const lanesFor = (n) => {
+  while (helpers.length < Math.min(LANES, n) - 1) addHelper();
+  return [engine, ...helpers].slice(0, Math.max(1, n));
+};
 function startEngine() {
   engineError = null;
   const opts = {
     onError: (msg) => { console.error("[MoveGrade]", msg); engineError = { msg, checks: [] }; diagnose(); render(); },
     onLog: (line) => console.debug("[MoveGrade engine]", line),
-    // ?nonnue runs the classical evaluation (for hosts that do not ship the 40 MB net)
-    nnue: !/[?&]nonnue\b/.test(location.search),
   };
-  const make = (o) => (isExt ? new RemoteEngine(o) : new Engine(assetUrl("engine/stockfish-nnue-16-single.js"), o));
+  const make = (o) => (isExt ? new RemoteEngine(o) : new Engine(assetUrl("engine/" + ENGINE_FILES[0]), o));
   engine = make(opts);
-  // A second line to the engines, for checking the rest of the game faster. If
-  // it fails the first one does all the work.
-  helper = null;
-  startHelper = () => {
-    if (helper || (navigator.hardwareConcurrency || 2) < 4) return;
-    const h = make({ ...opts, onError: () => { if (helper === h) helper = null; } });
+  helpers = [];
+  addHelper = () => {
+    const h = make({ ...opts, onError: () => {} });
     h.readyPromise.catch(() => {});
-    helper = h;
+    helpers.push(h);
   };
   engine.readyPromise.then(render, () => {});
 }
@@ -142,7 +143,7 @@ function startEngine() {
 /** Check each file of the loading chain, for the "Details" part of the error. */
 async function diagnose() {
   const e = engineError;
-  for (const f of ["stockfish-nnue-16-single.js", "stockfish-nnue-16-single.wasm", "nn-5af11540bbfe.nnue"]) {
+  for (const f of ENGINE_FILES) {
     try {
       const r = await fetch(assetUrl("engine/" + f), { method: isExt ? "GET" : "HEAD" });
       e.checks.push(`${f}: ${r.ok ? "found" : "HTTP " + r.status}`);
@@ -168,16 +169,14 @@ const evalCache = new Map(); // fen -> analysis result
 
 let ratings = { w: null, b: null }; // read from the page
 let touring = false;  // going through the key moves after a review
-const QUICK_MS = 150;
+const QUICK_MS = 100;
 const LINE_PLIES = 6; // a shorter engine line gets looked up further
-const TAIL_MS = 150;
-const BACKFILL_MS = 400;
-// A verdict that praises or blames gets this long before it is shown. Measured
-// against chess.com's own labels, 0.4 s got 37% of the marked moves right and
-// this 45%; searching the plain moves longer as well added nothing.
-const VERDICT_MS = 2000;
+const TAIL_MS = 40;
+// Every position gets this long before a verdict is shown. Measured against
+// chess.com's own labels, 1 s agreed no better.
+const VERDICT_MS = 400;
 const verdictMs = () => Math.max(VERDICT_MS, settings.thinkMs);
-const needsLook = (cat) => isBad(cat) || cat === "brilliant" || cat === "great" || cat === "tricky";
+const notable = (cat) => isBad(cat) || cat === "brilliant" || cat === "great" || cat === "tricky"; // gets a dot on the graph
 // Against a computer the reply lands a second later. The feedback is about your
 // move, so it stays on that one until you make another.
 const follow = () => (mine && here > 0 && mover(here) !== me() ? here - 1 : here);
@@ -207,7 +206,6 @@ function rebuild(next) {
   return keep;
 }
 
-/** Analyse `fen` for at least `ms`; cached results count. Null when superseded. */
 /** The engine often answers from memory and spells out only a move or two of its
  *  line. The coach needs to see how it goes on, so this asks from where it stopped. */
 async function spellOut(fen, line, eng) {
@@ -219,6 +217,7 @@ async function spellOut(fen, line, eng) {
     line.pv = [...line.pv, ...more.lines[0].pv];
   }
 }
+/** Analyse `fen` for at least `ms`; cached results count. Null when superseded. */
 async function analyseFen(fen, gen, ms, eng = engine) {
   for (let tries = 0; tries < 4; tries++) {
     const cached = evalCache.get(fen);
@@ -246,9 +245,6 @@ function buildGrade(i, before, after, prev, provisional, ms) {
   return { ...g, before, after, san: sans[i], ply: i, provisional, ms };
 }
 
-/** What every position of the game gets before any verdict. */
-const firstMs = () => Math.min(BACKFILL_MS, settings.thinkMs);
-
 /** Grade move `i` from the searches already done, if they are all there. A verdict
  *  that has been given stays, even when a neighbour's search goes deeper later. */
 function settle(i, again = false) {
@@ -258,7 +254,7 @@ function settle(i, again = false) {
   if (!before || !after || (i && !prev)) return false;
   const ms = Math.min(...[prev, before, after].map((a) => (!a || a.terminal ? Infinity : a.ms)));
   const g = buildGrade(i, before, after, prev, false, ms);
-  g.provisional = ms < firstMs() || (ms < verdictMs() && needsLook(g.cat));
+  g.provisional = ms < verdictMs();
   grades[i] = g;
   if (i === here || i === follow()) postGrade();
   return true;
@@ -287,55 +283,53 @@ async function gradePly(i, gen) {
     const b = bookGrade(i);
     if (b) put(b);
     // A quick look first, so the board's badge does not keep anyone waiting.
-    const b0 = await analyseFen(fens[i], gen, QUICK_MS);
-    const a0 = b0 && await analyseFen(fens[i + 1], gen, QUICK_MS);
+    await shareOut([i, i + 1], gen, (k, eng) => analyseFen(fens[k], gen, QUICK_MS, eng));
     if (gen !== generation) return;
+    const b0 = evalCache.get(fens[i]), a0 = b0 && evalCache.get(fens[i + 1]);
     const quick = a0 && buildGrade(i, b0, a0, null, true, QUICK_MS);
     if (quick && !(b && quick.cat === "book")) put(quick); // a book move keeps its words
   }
-  // A move that already looks remarkable goes straight to the long search.
-  const steps = grades[i] && needsLook(grades[i].cat) ? [verdictMs()] : [settings.thinkMs, verdictMs()];
-  for (const ms of steps) {
-    for (const k of [i, i + 1, i - 1]) {
-      if (k >= 0 && !(await analyseFen(fens[k], gen, ms))) return;
-      if (gen !== generation) return;
-    }
-    settle(i);
-    render();
-    if (!grades[i].provisional) return;
-  }
+  await shareOut([i, i + 1, i - 1].filter((k) => k >= 0), gen, (k, eng) => analyseFen(fens[k], gen, verdictMs(), eng));
+  if (gen !== generation) return;
+  settle(i);
+  render();
 }
 
-/** Search the positions numbered in `list`, two at a time where possible. */
+/** Hand the positions numbered in `list` to the engines, one each at a time. */
+async function shareOut(list, gen, work) {
+  const queue = [...list];
+  const lane = async (eng) => {
+    while (queue.length && gen === generation) {
+      const k = queue.shift();
+      if ((await work(k, eng)) || eng === engine || gen !== generation) continue;
+      queue.push(k); // a helper that failed leaves its share to the first engine
+      return;
+    }
+  };
+  await Promise.all(lanesFor(queue.length).map(lane));
+  await lane(engine);
+}
+
+/** Search the positions numbered in `list`, grading moves as their scores come in. */
 async function searchAll(list, ms, gen) {
   const have = (k) => { const a = evalCache.get(fens[k]); return a && (a.terminal || a.ms >= ms); };
   const todo = list.filter((k) => !have(k));
   sans.forEach((_, i) => { if (!grades[i] || grades[i].provisional) settle(i); });
-  if (todo.length > 2) startHelper();
-  let next = 0;
-  const lane = async (eng) => {
-    while (eng && next < todo.length && gen === generation) {
-      const k = todo[next++];
-      const r = await analyseFen(fens[k], gen, ms, eng);
-      if (gen !== generation) return;
-      if (!r) { if (eng !== engine) { todo.push(k); return; } continue; }
-      for (const i of [k - 1, k, k + 1]) settle(i);
-      const left = grades.filter((g) => g && !g.provisional).length;
-      progress = `Checked ${left} of ${sans.length} moves`;
-      if (mode.name === "review") render(); else renderGame();
-    }
-  };
-  await Promise.all([lane(engine), lane(helper)]);
-  if (next < todo.length) await lane(engine); // what a failed helper left behind
+  await shareOut(todo, gen, async (k, eng) => {
+    const r = await analyseFen(fens[k], gen, ms, eng);
+    if (!r || gen !== generation) return r;
+    for (const i of [k - 1, k, k + 1]) settle(i);
+    const left = grades.filter((g) => g && !g.provisional).length;
+    progress = `Checked ${left} of ${sans.length} moves`;
+    if (mode.name === "review") render(); else renderGame();
+    return r;
+  });
 }
 
-/** Every move once, quickly; then a proper look at the ones worth talking about. */
+/** Every move of the game, the ones near the reader first. */
 async function checkGame(gen) {
   const near = fens.map((_, k) => k).sort((a, b) => Math.abs(a - here - 1) - Math.abs(b - here - 1));
-  await searchAll(near, firstMs(), gen);
-  if (gen !== generation) return;
-  const again = near.filter((k) => [k - 1, k, k + 1].some((i) => grades[i] && grades[i].provisional));
-  await searchAll(again, verdictMs(), gen);
+  await searchAll(near, verdictMs(), gen);
 }
 
 /** Grade the move being looked at, then the rest of the game. */
@@ -355,7 +349,7 @@ async function run() {
   // While you think about your move, the engine looks at the same position and
   // the one before it, so the verdict on whatever you play needs one search.
   if (mine && mover(sans.length) === me())
-    for (const f of fens.slice(-2).reverse()) if (!(await analyseFen(f, gen, verdictMs()))) return;
+    await shareOut([fens.length - 1, fens.length - 2].filter((k) => k >= 0), gen, (k, eng) => analyseFen(fens[k], gen, verdictMs(), eng));
 }
 
 /** Search positions for the reader, ahead of the background checking. */
@@ -363,10 +357,10 @@ async function ask(fensToSearch, use) {
   const gen = ++generation, mine = ++asking, m = mode;
   render();
   const out = [];
-  for (const f of fensToSearch) out.push(await analyseFen(f, gen, settings.thinkMs));
+  await shareOut(fensToSearch.map((_, k) => k), gen, async (k, eng) => (out[k] = await analyseFen(fensToSearch[k], gen, verdictMs(), eng)));
   if (mine === asking) asking = 0;
   if (gen !== generation) { render(); return; }
-  if (m === mode && out.every(Boolean)) use(...out);
+  if (m === mode && fensToSearch.every((_, k) => out[k])) use(...out);
   render();
   run();
 }
@@ -721,7 +715,7 @@ function renderGame() {
   plotKey = key;
   let prev = H / 2;
   const pts = sans.map((_, k) => { const v = y(k); if (v !== null) prev = v; return [x(k), prev]; });
-  const dots = sans.map((_, k) => grades[k] && !grades[k].provisional && needsLook(grades[k].cat) && mover(k) === me()
+  const dots = sans.map((_, k) => grades[k] && !grades[k].provisional && notable(grades[k].cat) && mover(k) === me()
     ? `<circle fill="${QUALITY[grades[k].cat].color}" cx="${pts[k][0].toFixed(1)}" cy="${Math.min(H - 5, Math.max(5, pts[k][1])).toFixed(1)}" r="4.5"/>` : "").join("");
   const now = i < 0 ? "" : `<line class="now" x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="0" y2="${H}"/>`;
   // Numbers and fixed class names only; nothing from the page reaches this markup.

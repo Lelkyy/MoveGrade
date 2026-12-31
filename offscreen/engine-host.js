@@ -8,13 +8,10 @@
 //   { type: "ready" } | { type: "error", message }
 //   { type: "progress", id, snapshot } | { type: "result", id, result }
 
-import { Engine } from "../overlay/engine.js";
+import { Engine, ENGINE_FILES, LANES } from "../overlay/engine.js";
 
 const ports = new Set();
-// The first engine starts at once. A second one starts the first time two
-// requests are waiting, which is when a whole game is being checked; it needs
-// its own copy of the 40 MB net, so it stays off until then.
-const MOST = (navigator.hardwareConcurrency || 2) >= 4 ? 2 : 1;
+// The first engine starts at once, the others when more than one request waits.
 const slots = [];
 let engineError = null;
 
@@ -23,36 +20,22 @@ function safePost(port, msg) {
 }
 
 function addSlot() {
-  const slot = { engine: null, active: null, dead: false };
   const main = slots.length === 0;
-  const start = (nnue) => {
-    const e = new Engine(chrome.runtime.getURL("engine/stockfish-nnue-16-single.js"), {
-      nnue,
-      onError: (msg) => {
-        if (e !== slot.engine) return;
-        if (nnue && main) {
-          // Most likely the net failed to load; classical eval still grades fine.
-          console.warn("[engine] NNUE start failed, retrying without NNUE:", msg);
-          e.terminate();
-          start(false);
-          return;
-        }
-        slot.dead = true;
-        if (!main) return; // the first engine carries on alone
-        engineError = msg;
-        for (const p of ports) safePost(p, { type: "error", message: msg });
-      },
-      onLog: (line) => console.debug("[engine]", line),
-    });
-    slot.engine = e;
-    e.readyPromise.then(() => {
-      if (e !== slot.engine) return;
-      if (main) for (const p of ports) safePost(p, { type: "ready" });
-      pump();
-    }, () => {});
-  };
+  const slot = { engine: null, active: null, dead: false };
+  slot.engine = new Engine(chrome.runtime.getURL("engine/" + ENGINE_FILES[0]), {
+    onError: (msg) => {
+      slot.dead = true;
+      if (!main) return; // the first engine carries on alone
+      engineError = msg;
+      for (const p of ports) safePost(p, { type: "error", message: msg });
+    },
+    onLog: (line) => console.debug("[engine]", line),
+  });
   slots.push(slot);
-  start(true);
+  slot.engine.readyPromise.then(() => {
+    if (main) for (const p of ports) safePost(p, { type: "ready" });
+    pump();
+  }, () => {});
 }
 
 // Any number of tabs share the engines. Each port has at most one request
@@ -67,7 +50,8 @@ function pump() {
     return;
   }
   for (const slot of slots) if (waiting.size && !slot.active && !slot.dead && slot.engine.ready) serve(slot);
-  if (waiting.size && slots.length < MOST && slots.every((s) => s.engine.ready)) addSlot();
+  const starting = slots.filter((s) => !s.dead && !s.engine.ready).length;
+  for (let n = waiting.size - starting; n > 0 && slots.length < LANES; n--) addSlot();
 }
 
 async function serve(slot) {

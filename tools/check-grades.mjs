@@ -30,8 +30,10 @@ is("the engine's own move", "best", grade(Q, "Nxe6", res(["d4e6 f7e6", 20], ["f2
 is("less than 0.01 lost", "best", from(-8));
 is("0.015 lost", "excellent", from(-16));
 is("0.03 lost", "good", from(-32));
+is("0.05 lost", "inaccuracy", from(-53));
 is("0.07 lost", "inaccuracy", from(-75));
 is("0.15 lost", "mistake", from(-165));
+is("0.21 lost", "mistake", from(-236));
 is("0.30 lost", "blunder", from(-370));
 
 console.log("the special ones:");
